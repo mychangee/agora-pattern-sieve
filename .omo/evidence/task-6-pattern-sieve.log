@@ -1,0 +1,5 @@
+== pytest tests/test_metadata.py
+......                                                                   [100%]
+6 passed in 0.17s
+== real corpus metadata flags
+{}

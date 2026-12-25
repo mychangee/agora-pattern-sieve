@@ -1,0 +1,27 @@
+$ sieve --version
+0.1.0
+$ python3 -m pattern_sieve --version
+0.1.0
+$ sieve scan --help
+                                                                                
+ Usage: sieve scan [OPTIONS] COMMAND [ARGS]...                                  
+                                                                                
+ 只读扫描并生成报告。                                                           
+                                                                                
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+$ sieve apply --help
+                                                                                
+ Usage: sieve apply [OPTIONS] COMMAND [ARGS]...                                 
+                                                                                
+ 按报告安全搬运图片。                                                           
+                                                                                
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help        <bool>  Show this message and exit.                            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+$ python3 -m pytest
+..............                                                           [100%]
+14 passed in 0.14s

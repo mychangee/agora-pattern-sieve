@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pattern-sieve"
+version = "0.1.0"
+description = "Multi-dimension filter for SD1.5 generated images"
+requires-python = ">=3.11"
+dependencies = [
+    "pillow>=10.0",
+    "numpy>=1.26",
+    "typer>=0.12",
+    "rich>=13.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+ml = ["onnxruntime>=1.18", "tokenizers>=0.19", "rapidocr-onnxruntime>=1.3"]
+
+[project.scripts]
+sieve = "pattern_sieve.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["ml: requires downloaded ONNX models"]

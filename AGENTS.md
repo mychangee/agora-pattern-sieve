@@ -1,0 +1,61 @@
+# AGENTS.md — pattern-sieve
+
+## 项目定位
+
+Python CLI，用多个可插拔维度筛选 SD1.5 生成的图片。只读扫描 + 报告；按报告做 SHA-256 校验后搬运。安全边界是只搬不删、默认 dry-run。
+
+## Tech Stack
+
+- Python 3.11+（本机 3.12.3）
+- Pillow、numpy、Typer、Rich、pytest
+- 单文件 TOML 配置通过标准库 `tomllib` 读取
+
+## 架构
+
+```
+src/pattern_sieve/
+├── cli.py               # Typer: scan / apply
+├── scanner.py           # 扫描图片、PNG 文本块、同目录 generations.log 回填、文件 SHA-256
+├── model.py             # PromptMeta / PromptFields / Flag / DimensionResult / ImageRecord / Verdict
+├── prompt_meta.py       # 连字符规范化 + 逗号切段 + PromptFields 解析
+├── prompt_terms.py      # 版式 / 风格 / 母题 / 颜色词表数据
+├── palette_names.py     # 命名色 → sRGB / CIELAB，anchors_for_phrase
+├── imgutil.py           # 统一缩到短边 512 / RGB / luma 数组
+├── config.py            # DEFAULT_CONFIG 合并、TOML 校验、config_hash
+├── pipeline.py          # 扫描 → 逐维度 measure → finish_batch → verdict
+├── dimensions/
+│   ├── __init__.py      # @register 注册表 + pkgutil 自动发现
+│   ├── technical.py
+│   ├── layout.py
+│   ├── palette.py
+│   ├── metadata.py
+│   └── duplicates.py
+├── report.py            # report.json / report.tsv / 自包含 review.html
+└── mover.py             # apply 计划、SHA-256 校验、shutil.move、mapping.tsv
+```
+
+## 约定
+
+- 每个维度是独立模块，用 `@register("name")` 自动登记；`DEFAULT_CONFIG` 在各自类属性里，`sieve.toml` 只写覆盖。
+- `Dimension.measure(path, image, meta, config) -> DimensionResult` 处理单张图；需要跨图状态的维度（`duplicates`）实现 `finish_batch(records, config) -> dict[Path, list[Flag]]`。
+- 所有判定产出 `Flag(dimension, code, level, reason, evidence)`；证据用中文理由和实测值，不写空话。
+- 宽容口径：只有客观坏图 fail；构图 / 配色 / 重复 / 元数据都是 warn。`layout` 不产生 fail。
+- 图像指标统一缩到短边 512 再算，阈值跨尺寸一致。
+- 不在代码或测试里写死语料路径；真实语料只用于 `.omo/evidence/` 的校准记录。
+- 文件名一致性检查只看 `<style>_<seed>_<content_sha[:8]>.png`；PNG 的 `sha256` 字段不是文件字节哈希（生成器在写入文本块前算的），绝不拿它比对文件哈希。
+- `scan` 只读；`-o` 不能在扫描目录内部。`apply` 默认 dry-run，`--yes` 才搬；搬运前重算 SHA-256；只搬 reject / review；不覆盖同名（加序号）；不出现 `unlink / rmtree / os.remove`。
+
+## 测试
+
+```bash
+python3 -m pytest
+```
+
+夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 68 个测试。
+
+## 计划与证据
+
+- 计划：`.omo/plans/pattern-sieve.md`
+- 校准：`.omo/evidence/calibration.md`
+- 调研：`.omo/evidence/baseline-survey.md`、`prompt-vocabulary.md`
+- 待补验证样本 / 二期模型：`.omo/evidence/pending-inputs.md`

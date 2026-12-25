@@ -1,0 +1,13 @@
+== pytest tests/test_layout.py
+........                                                                 [100%]
+8 passed in 0.46s
+== real corpus layout flags
+{('density_mismatch', 'warn'): 56, ('center_weak', 'warn'): 8, ('border_missing', 'warn'): 44, ('corners_weak', 'warn'): 3, ('gradient_unexpected', 'warn'): 11, ('border_too_thick', 'warn'): 1, ('seam_broken', 'warn'): 3}
+  ('4/sd-portrait_100451352582_2cf5e9c3.png', 'density_mismatch', 'warn', '提示词要求稀疏留白，但内容覆盖率 1.00')
+  ('4/sd-portrait_100451352582_2cf5e9c3.png', 'center_weak', 'warn', '提示词要求居中 / 徽章式构图，但中心能量占比仅 0.16')
+  ('4/sd-portrait_101021057031_dc59221b.png', 'density_mismatch', 'warn', '提示词要求稀疏留白，但内容覆盖率 1.00')
+  ('4/sd-portrait_101021057031_dc59221b.png', 'center_weak', 'warn', '提示词要求居中 / 徽章式构图，但中心能量占比仅 0.16')
+  ('4/sd-portrait_101573263368_f9fcc1f9.png', 'border_missing', 'warn', '提示词要求边框，但未检测到明显边框（frame_strength 1.36）')
+  ('4/sd-portrait_101573263368_f9fcc1f9.png', 'density_mismatch', 'warn', '提示词要求稀疏留白，但内容覆盖率 1.00')
+  ('4/sd-portrait_102140608521_66c22035.png', 'density_mismatch', 'warn', '提示词要求稀疏留白，但内容覆盖率 1.00')
+  ('4/sd-portrait_102702776330_25625ec8.png', 'border_missing', 'warn', '提示词要求边框，但未检测到明显边框（frame_strength 2.20）')

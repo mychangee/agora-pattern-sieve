@@ -1,0 +1,15 @@
+== copy real corpus
+== scan copy
+/tmp/sieve-copy-out/report.json
+== dry-run apply
+[dry-run] /tmp/opencode/sieve-apply-copy/sd-portrait_473564971027_98f95557.png -> /tmp/opencode/sieve-apply-dest/待筛选_20261226_003318/review/sd-portrait_473564971027_98f95557.png
+dry-run：计划搬运 88 张，跳过 0 张；加 --yes 才执行。
+dry-run created no dest
+== apply --yes
+已搬运 88 张到 /tmp/opencode/sieve-apply-dest/待筛选_20261226_003318，mapping：/tmp/opencode/sieve-apply-dest/待筛选_20261226_003318/mapping.tsv
+== verify
+images 97 keep 9 reject 6 review 82
+remaining == keep: True remaining 9
+mapping lines (moved): 88 moved verified: 88 all target hashes match report: True
+conservation: remaining+moved = 97
+batch: 待筛选_20261226_003318 buckets: ['reject', 'review']

@@ -1,0 +1,6 @@
+scanned 97
+decode_ok 97 sources {'log': 97} with_full 97
+sizes {(1024, 1024): 57, (768, 768): 20, (512, 512): 20}
+distinct segments 168 classified 168 missing 0
+field non-empty (of 97): {'motif': 88, 'layout': 97, 'style': 97, 'base': 97, 'colors': 79, 'raw_extra': 11}
+sample44 PromptFields(motif=['sunflower', 'lavender'], colors=[], base='warm sand', layout=['repeating graphic pattern', 'sparse layout', 'ample empty negative space', 'bold oversized motifs', 'single central medallion'], style=['flat print', 'no shadow', 'no gradients', 'geometric poster style'], raw_extra=[])

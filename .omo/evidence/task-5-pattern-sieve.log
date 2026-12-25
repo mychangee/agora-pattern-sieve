@@ -1,0 +1,13 @@
+== pytest tests/test_palette.py
+......                                                                   [100%]
+6 passed in 0.22s
+== real corpus palette flags
+{('base_mismatch', 'warn'): 33, ('colors_absent', 'warn'): 2}
+  ('4/sd-portrait_100451352582_2cf5e9c3.png', 'base_mismatch', 'warn', '提示词底色 `warm sand` 与图中配色差距 28.7（最近色 #edfee7 / ivory）')
+  ('4/sd-portrait_101021057031_dc59221b.png', 'base_mismatch', 'warn', '提示词底色 `deep moss green` 与图中配色差距 36.3（最近色 #93b991 / sage green）')
+  ('4/sd-portrait_98216443906_2aa5623d.png', 'base_mismatch', 'warn', '提示词底色 `dusty mauve` 与图中配色差距 28.3（最近色 #948f6f / taupe）')
+  ('4/sd-portrait_98774548483_f45eb690.png', 'base_mismatch', 'warn', '提示词底色 `deep olive` 与图中配色差距 37.9（最近色 #435b59 / charcoal grey）')
+  ('4/sd-portrait_99327082500_36fec408.png', 'base_mismatch', 'warn', '提示词底色 `warm terracotta` 与图中配色差距 31.3（最近色 #8c7d67 / warm grey）')
+  ('5/sd-portrait_130441412613_ca183905.png', 'base_mismatch', 'warn', '提示词底色 `warm beige` 与图中配色差距 39.1（最近色 #92e5a9 / mint green）')
+  ('5/sd-portrait_133230755850_1f3c6e6b.png', 'base_mismatch', 'warn', '提示词底色 `pale oat` 与图中配色差距 26.8（最近色 #ae8d7d / taupe）')
+  ('5/sd-portrait_134373310476_54ff2ff9.png', 'base_mismatch', 'warn', '提示词底色 `warm terracotta` 与图中配色差距 54.7（最近色 #aecbbb / light grey）')

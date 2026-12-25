@@ -1,0 +1,23 @@
+== scan real corpus with read-only invariant
+/tmp/sieve-real2/report.json
+source dir hash manifest unchanged
+== outputs
+total 1.6M
+-rw-r--r-- 1 opencode opencode 497K Dec 26 00:31 report.json
+-rw-r--r-- 1 opencode opencode  15K Dec 26 00:31 report.tsv
+-rw-r--r-- 1 opencode opencode 1.1M Dec 26 00:31 review.html
+images 97 cards 97 data_uris 97 tsv_rows 97
+verdicts {'review': 82, 'keep': 9, 'reject': 6}
+== only-failed
+/tmp/sieve-only/report.json
+only_failed images 88 verdicts ['reject', 'review']
+== print-config
+{
+  "config_hash": "45528cfa7e9905262ce09a6224517c37cec187b09c65c3c70243e988e0259daf",
+  "config": {
+    "duplicates": {
+      "enabled": true,
+      "dhash_max": 10,
+      "color_delta_max": 10.0,
+      "zmad_max": 0.15
+print-config wrote no report

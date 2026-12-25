@@ -1,0 +1,445 @@
+# pattern-sieve - Work Plan
+
+## TL;DR (For humans)
+
+**What you'll get:** 一个命令行工具 `sieve`，对 SD1.5 生成的图片按多个维度逐张测量并给出 `keep / review / reject` 结论。首版 5 个维度：技术质量（坏图、近纯色、模糊、曝光）、构图与边框（边框、留白、疏密、平铺接缝、渐变、位置分布）、配色（主色、命名色、提示词颜色一致性）、元数据（提示词 / seed / 风格 / 内容哈希字段一致性）、重复（SHA-256 精确重复 + dHash 近重复簇）。`sieve scan` 只读，产出 `report.json`、`report.tsv`、自包含缩略图总览 `review.html`；`sieve apply` 根据报告做校验后搬运，只搬不删。
+
+**Why this approach:** 这批图片的提示词是结构化的（母题、主色、底色、版式、风格）。把提示词拆成字段，让构图和配色规则对照字段判断，比全图"好不好看"的单一打分更贴近"这张图是否符合我点的那道菜"。维度做成注册表，二期加 CLIP、美学预测、OCR 只增一个模块，不改主流程。
+
+**What it will NOT do:** 不删除、不改写任何原图；不调用远程 SD 服务；首版不引入 torch / CLIP / OCR 模型；不做母题语义识别（向日葵、云朵等）；不改动 `image-creator` 或 `pic_purge`。本项目没有 git remote 与 PR 平台，交付单元用 todo 编号 T1 到 T9 代替 PR 编号。
+
+**Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 1 天）
+**Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
+> 执行状态（2026-12-26）：T1 到 T9 与 F1 到 F4 已完成并验证，68 个 pytest 通过；T10（二期 ML）尚未开始。
+
+**调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
+- 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
+- PNG 的 `sha256` 字段是写入元数据**之前**的内存 PNG 哈希，不是文件字节哈希；实测 97/97 与文件实际 SHA-256 不同，属正常。元数据校验只能核对文件名 `<style>_<seed>_<sha8>.png`、seed、style 的一致性，文件哈希另行计算。
+- 肉眼抽检初始 53 张（`.omo/evidence/survey-contact.png`）发现近纯色 `sd-portrait_143017312256` / `144639328256` / `165507825670` / `170679468047`、厚画框 `sd-portrait_175254863895`、灰底抽象 `sd-portrait_172946423827`、缺边框 `sd-portrait_168369520651`、配色不符 `sd-portrait_165507825670`。
+- 新增 44 张（`.omo/evidence/survey-new-sizes.png`）出现更多近纯色 `463320055820` / `467228426259` / `464996401167` / `465549918224` / `457321152515`、画板 `468570144768` / `470809509898` 与非平铺插画 `451580067840` / `472238063629` 等。
+- 提示词共 168 个不同片段，13 张含 U+2011 非断行连字符（如 `cream‑greige`、`off‑white`、`border‑free`），解析前必须规范化。
+- 重复候选：97 张中 8 对 dHash ≤10/64 经肉眼复核全部是低对比假阳性；最小一对 `144639328256`（密集纹理）与 `467228426259`（近纯米色）距离 6/64 但明显不相关。合成缩放 / JPEG 近重复的 RGB 差 0.2 到 0.8、结构 MAE 0.01，8 对假阳性为 11.4 到 105.3 与 0.78 到 1.11，可用多信号门控区分。
+- 本机 Python 3.12.3、Pillow 10.2.0，未装 numpy / opencv / torch；`pip` 联网可用，但本次下载 numpy 曾 ReadTimeoutError；`python3 -m venv` 缺 ensurepip 不可用。
+
+**已确认的决定（2026-12-25）:**
+- **阈值口味：宽容。** 客观坏图（损坏、近纯色、黑白约束冲突等）进 `reject`，主观 / 内容相关可疑项进 `review`，不因可疑直接 reject。
+- **二期 ML：允许。** 首版不装模型依赖；T9 完成后按 Phase 2 与 T10 下载 ONNX 模型做 CLIP 图文对齐、美学分、OCR 文字 / 水印检测。
+- **apply 目录结构：默认两个桶都搬。** `待筛选_<时间戳>/{reject,review}/` 是两个桶；`--verdict reject` 或 `--verdict review` 只搬其中一个桶，另一个桶留在原地。
+- **筛选范围：用 CLI 参数指定目录。** `sieve scan <DIR>` 指定扫描目录，`-o` 指定报告输出目录，`sieve apply <report> --dest <DIR>` 指定搬运目标。代码与测试不写死语料路径。
+- 默认只读；`apply` 需要 `--yes`，搬运前校验文件实际 SHA-256 与报告一致，只搬不删。
+- 配置只有一个来源（代码内置默认值），`sieve.toml` 只做覆盖。
+- 提示词缺失或字段解析不到时跳过对应规则，不直接判死。
+- 首版只用 Pillow + numpy 的传统视觉指标。
+- 依赖与风格对齐 `pic_purge`：Typer + Rich + pytest，中文 README 与 CLI 提示。
+- 重复簇只报告，不自动删；代表图取技术质量分最高的一张。
+
+Your next move: 审批 → 从 T1 开始执行。
+
+---
+
+> TL;DR (machine): Medium effort, Low risk, 9 todos across 4 waves, Python 3.12 CLI, Pillow+numpy classic CV, 5 pluggable dimensions, read-only scan + verified-move apply, calibrated on 97 real SD1.5 pattern PNGs (initial 53 + 44 other sizes).
+
+## 调研结论
+
+### 语料与元数据
+- 目录 `/home/opencode/oc-project/image-creator/output/`，递归 97 张 PNG：`output/` 70 张（30×1024、20×768、20×512），`output/4/` 13 张 1024×1024，`output/5/` 14 张 1024×1024；3 个 `generations.log`（73 / 13 / 14 行）。
+- 每张 PNG 文本块：`prompt`、`seed`、`style`（全部 `sd-portrait`）、`sha256`、`timestamp`。97/97 有 `prompt`。
+- `sha256` 字段读自 `image_creator/cli.py:375-392`：先保存无文本块 PNG 到内存字节，取 SHA-256，再嵌入文本块落盘。因此字段值等于文件名后缀，不等于文件字节哈希。实测 97/97 文件哈希与字段不同。**不要拿字段比对文件哈希。**
+- `generations.log` 是 TSV（文件名、完整提示词、seed、style、时间戳）。当前 97/97 命中（初始阶段曾 26/53，新生成后补齐）。日志里的提示词是 `gen.last_prompt`（组装后完整版），PNG 里的是原始 base prompt（前缀 / 后缀 / 加权在 `remote.py` 完成）。当前 97/97 两者一致。
+- 提示词示例：`flat print, no shadow, no gradients, sparse composition, few large motifs, ample empty negative space, bold oversized motifs, eucalyptus branch, retro color block, dusty blue base, double-layer border, vintage stamp style`。
+- 97 张共 168 个不同片段：51 张以 `flat print, no shadow` 起头，46 张以 `no shadow, no gradients` 起头；每张恰好 1 个 `... base` 片段。完整词表见 `.omo/evidence/prompt-vocabulary.md`。
+
+### 肉眼抽检（缩略图总览）
+| 现象 | 样本（seed） | 提示词要点 | 可用维度 |
+| --- | --- | --- | --- |
+| 厚画框包围纯青色 | 175254863895 | `turquoise, greige cream base, geometric thin frame border` | 构图与边框 |
+| 灰底抽象图形而非提示词底色 | 172946423827 | `clouds, olive green, off-white base, open layout` | 配色、构图 |
+| 暖色提示词但实际赭红 + 青蓝 + 黄 | 165507825670 | `rainbow, warm rust, pale apricot base` | 配色 |
+| 提示词要双层边框，画面蓝底一枝尤加利叶 | 168369520651 | `eucalyptus branch, dusty blue base, double-layer border` | 构图与边框 |
+| 近纯色 / 极低对比 | 143017312256, 144639328256, 165507825670, 170679468047 | 各类 | 技术质量 |
+| 满版密纹但提示词 `sparse, ample empty negative space` | 100451352582, 101573263368, 102140608521, 97665351681, 98774548483 等 | 稀疏构图 | 构图与边框 |
+| 新增尺寸近纯色 / 纯色 | 463320055820, 467228426259, 464996401167, 465549918224, 457321152515 | 各类 | 技术质量 |
+| 新增尺寸画框 / 画板 | 468570144768, 470809509898 | `border-free` / 各类 | 构图与边框 |
+| 新增尺寸非平铺插画 | 451580067840, 472238063629, 473342214162 | 各类 | 构图与边框 |
+
+### 指标基线（用于校准起点）
+- luma std（初始 53 张）：`sd-portrait_143017312256` = 7.3，`sd-portrait_165507825670` = 11.1，`sd-portrait_170679468047` = 12.5；正常图多在 30 到 120。
+- Laplacian 方差（3×3 核）：58 到 6105；大面积纯色图天然偏低，只能 warn。
+- 外环 4px 环 std：`sd-portrait_172946423827` = 7.2，`sd-portrait_143017312256` = 9.7，`sd-portrait_175254863895` = 62.8。
+- 上下循环接缝错位比：`sd-portrait_175254863895` = 81.3，`sd-portrait_133230755850` = 34.9。
+- 16×16 dHash 256 bit 最近距离 52/256；8×8 dHash 64 bit 初始 53 张最小 12/64、中位 31/64、≤10 配对 0；97 张语料最小 6/64、≤10 配对 8 对，最小一对是 `sd-portrait_144639328256`（1024）与 `sd-portrait_467228426259`（768）。
+- 短边 512 归一后 luma std 中位：512 档 50.2，768 档 32.1，1024 档 54.1；768 档整体更低对比。最低 std 为 `463320055820` 3.2、`467228426259` 4.0、`464996401167` 4.8、`465549918224` 4.9、`457321152515` 5.5、`143017312256` 6.6。
+- 近纯色判据修正：8 色量化主色占比在近纯色图上只有 0.15 到 0.42，不可用；改用 luma std 加 luma 直方图峰占比（32 bin）。`472894996496`（稀疏单花，512）std 8.7 但峰占比 0.97，不能只凭峰占比误杀。
+- dHash 门控数据：8 对 ≤10/64 全部为低对比假阳性（最小对 `144639328256` vs `467228426259`，6/64，RGB 差 11.4，32×32 标准化亮度 MAE 0.85；证据图 `.omo/evidence/dup-pair-min-dhash.png`）；其余候选 RGB 差 11.4 到 105.3、MAE 0.78 到 1.11。合成缩放 50% 与 JPEG q80 近重复：RGB 差 0.2 到 0.8、MAE 0.01。
+
+### 环境
+- Python 3.12.3，Pillow 10.2.0；numpy / opencv / imagehash / torch 未装；`pip` 联网可用，但本次 `pip download numpy` 曾出现 `ReadTimeoutError`，依赖安装需重试或换镜像。
+- `python3 -m venv` 失败（缺 `ensurepip`），用 `pip install --break-system-packages -e '.[dev]'`；兜底 `PYTHONPATH=src`。
+- 既有模式：`pic_purge` 的 Typer + Rich + dry-run + 时间戳目录 + mapping.tsv；`image-creator` 的 `@register` 注册表。
+
+### 基线证据
+- `.omo/evidence/baseline-survey.md`
+- `.omo/evidence/survey-contact.png`
+- `.omo/evidence/survey-new-sizes.png`
+- `.omo/evidence/dup-pair-min-dhash.png`
+- `.omo/evidence/prompt-vocabulary.md`
+- `.omo/evidence/pending-inputs.md`
+- `.omo/evidence/sample-52-framed.png`
+- `.omo/evidence/sample-35-palette.png`
+
+## 维度设计
+
+首版 T1 到 T9 实现 5 个传统视觉维度。T10 在二期实现已批准的 `semantic` ML 维度，首版只留注册接口与配置约定。
+
+| 维度 | 首版 | 测什么 | 主要指标（具体阈值在 T3 到 T7 校准） | 规则方向 |
+| --- | --- | --- | --- | --- |
+| `technical` 技术质量 | 是 | 坏图、近纯色、模糊、过曝 / 欠曝、对比度、噪点、透明度 | 解码失败；最小边 / 长宽比；luma 均值与标准差；暗部 / 高光剪切比例；Laplacian 方差；luma 直方图峰占比（32 bin）与 \|luma − median\| ≤ 8 比例；平均饱和度；高频残差 MAD；PNG 带 alpha 时先在白底合成 | 解码失败 / 过小 → fail；近纯色（luma std 低且直方图峰占比高，双条件）→ fail；稀疏单花等合法低对比图不因峰占比高误杀；模糊 / 曝光 / 高噪 → warn |
+| `layout` 构图与边框 | 是 | 边框、留白、疏密、接缝、渐变、位置分布 | 外环带边缘能量占比（边框）；内容覆盖率 / 留白率；边缘密度；中心区 / 四角区能量占比；象限能量熵；左右对称相关；四边循环接缝错位比（首尾列 / 行差异比内部相邻差异）；低频渐变能量 | 提示词 `border-free / seamless / open layout` 但有厚框或接缝断裂 → warn（宽容）；`thin/solid/wide/double border` 但无边框 → warn；`sparse / ample negative space` 但边缘密度高 → warn；`centered / medallion` 但中心能量低、`four corner` 但四角能量低 → warn；`no gradients / no shadow` 但渐变能量高 → warn；缺字段跳过 |
+| `palette` 配色 | 是 | 主色、底色、黑白与低饱和约束、提示词颜色一致性 | 中位切分量化 6 色及占比；主色 → 命名色（CIELAB 最近邻，词典覆盖提示词颜色词 + 基础色）；背景 / 底色主色；平均饱和度与色度 | `X base` 的底色命名距离过远 → warn；`black and white` 但色度高 → fail；`muted / pastel` 但饱和度高 → warn；提示词列出的颜色全部缺席 → warn |
+| `metadata` 元数据 | 是 | 提示词 / seed / 风格 / 内容哈希字段完整性 | `prompt / seed / style / timestamp` 是否存在；文件名是否等于 `<style>_<seed>_<sha8>.png`；文件名中的 style / seed 是否与文本块一致；`generations.log` 是否可回填完整提示词；记录真实文件 SHA-256 | 缺 prompt → warn（提示词规则自动跳过）；文件名或 style / seed 与文本块不一致 → warn；**不拿 `sha256` 字段比对文件字节哈希** |
+| `duplicates` 重复 | 是 | 精确重复与近重复簇 | 文件 SHA-256 精确分组；8×8 dHash 64 bit ≤ 阈值生成候选；候选再过平均 RGB 差与 32×32 标准化亮度 MAE 门控（起点 10 与 0.15，按校准调整）；簇成员、两两距离、代表图（技术质量分最高） | 通过全部门控才成簇 → warn；dHash 只做候选生成；只报告，不自动删 |
+| `semantic` 语义 / 美学 / OCR | 否（T10 二期，已批准） | CLIP 图文相似度、美学分、文字 / 水印检测、母题语义、NSFW | 可选依赖的 ONNX 模型，独立模块 + `@register("semantic")`，默认 `enabled=false` | 不改首版依赖与安装体积；模型经 `sieve models fetch` 下载到本地缓存并校验哈希 |
+
+### 提示词字段
+`PromptFields`：
+- `motif: list[str]`，如 `eucalyptus branch`、`clouds`
+- `colors: list[str]`，如 `warm rust`
+- `base: str | None`，如 `dusty blue`
+- `layout: list[str]`，如 `double-layer border`、`sparse composition`、`seamless repeat`、`centered composition`
+- `style: list[str]`，如 `flat print`、`vintage stamp style`
+- `raw_extra: list[str]`，未识别的片段原样保留，不猜
+
+提示词来源优先级：`generations.log` 的完整提示词（若命中该文件）高于 PNG 内嵌 base prompt；来源记录在 `PromptMeta.prompt_source`。只解析可测量的版式与配色词；母题词只写入报告供后续 ML 使用，不作为传统视觉规则。
+
+- 规范化：先 strip，连字符 U+2010 到 U+2015 统一替换为 ASCII `-`，再按逗号切段；否则 `cream‑greige`、`border‑free` 等 13 张的片段会漏匹配。
+- 词表实测 97 张共 168 个不同片段，每张恰好 1 个 `... base` 片段（97/97）。词表数据集中放 `prompt_terms.py`，解析逻辑放 `prompt_meta.py`。
+- 解析性质：每个逗号片段必须落入且只落入一个字段（`motif / colors / base / layout / style` 之一或 `raw_extra`），不允许静默丢弃；测试按此性质断言并输出归类覆盖表。
+
+### 指标计算约定
+- 先统一到短边 512 的灰度图（LANCZOS）再算 Laplacian、边缘、对称与接缝；调色板在短边 256 的 RGB 图上量化。
+- 连接块 / 象限类指标在 64×64 网格上二值化后计算，避免纯 Python 逐像素扫描；纯 numpy 实现，不引入 opencv / scipy。
+- 所有分数写入 `DimensionResult.measures`，所有判定通过 `Flag` 输出，规则不做隐式判定。
+
+## Scope
+
+### Must have
+- 递归扫描任意目录（由 CLI 参数指定），支持 png / jpg / jpeg / webp / bmp / tiff，跳过软链与损坏文件并记 warning。
+- 从 PNG 文本块读取 `prompt / seed / style / sha256 / timestamp`；缺失时用同目录 `generations.log` 回填完整提示词，记录 `prompt_source`。
+- 提示词解析为 `motif / colors / base / layout / style` 字段，未知片段进 `raw_extra`。
+- 5 个首版维度模块可独立启停，`@register` 自动注册，新增维度不改主流程。
+- `sieve scan <DIR>`：只读；输出 `report.json`、`report.tsv`、自包含 `review.html` 与 Rich 汇总。
+- `sieve apply <report> --dest <DIR> [--yes]`：默认两桶都搬，`--verdict` 只搬一个桶；搬运前校验文件实际 SHA-256；写 `mapping.tsv`。
+- `sieve.toml` 只做默认阈值的覆盖，未知键 / 未知维度报错；报告记录 `config_hash`。
+- 全量 pytest 测试 + 真实 97 张语料（含新增 768 / 512 尺寸）校准证据 + 中文 README 与 AGENTS.md。
+
+### Must NOT have
+- 不删除、不改名、不修改源图片；`scan` 绝不写源目录。
+- 首版不安装、不下载、不加载 GPU / torch / ONNX 模型或远程 SD 服务；模型只在 T10 二期按需下载。
+- 首版不做 CLIP / 美学预测 / OCR / NSFW；不做母题语义识别。
+- 不自动合并或删除重复项；只报告簇；不把 dHash 单独作为近重复判定依据。
+- 不支持 GUI；不做数据库 / 服务端 / 守护进程。
+- 不修改 `image-creator` 或 `pic_purge` 的任何文件。
+- 不因缺提示词直接 reject；降级为通用规则。
+- 不在代码和测试里硬编码语料路径（`/home/opencode/oc-project/image-creator/output` 只出现在文档示例与证据里）。
+- 不把图片字节或完整提示词外发到任何网络服务；二期模型下载只从用户指定源拉取模型文件。
+
+## 领域模型与架构
+
+```
+PromptMeta
+  prompt_base / prompt_full: str | None
+  prompt_source: "log" | "png" | "none"
+  fields: PromptFields
+  seed / style / timestamp / content_sha256: str | None
+
+Flag
+  dimension: str
+  code: str            # 如 "near_uniform"、"border_missing"、"base_mismatch"
+  level: "fail" | "warn"
+  reason: str          # 可直接展示的中文理由
+  evidence: dict[str, float | str | bool]   # 实测值 + 阈值，一步可追溯
+
+DimensionResult
+  dimension: str
+  measures: dict[str, float]
+  flags: list[Flag]
+  artifacts: dict[str, object]   # 维度内部签名（dHash hex、32×32 亮度签名等），供 finish_batch 使用，不直接写入报告
+
+ImageRecord
+  path / rel_path: Path
+  sha256: str          # 实际文件字节哈希
+  width / height: int
+  meta: PromptMeta
+  results: list[DimensionResult]
+  verdict: Verdict     # keep | review | reject
+
+Dimension(Protocol)
+  name: str
+  measure(path, image, meta, config) -> DimensionResult       # 每张图；image 为 None 时跳过视觉计算
+  finish_batch(records, config) -> dict[Path, list[Flag]]    # 可选；跨图维度（duplicates）追加 flag
+DIMENSIONS: dict[str, Dimension]   # @register("technical") 自动登记
+```
+
+- **判定聚合**：任一 `fail` → `reject`；否则任一 `warn` → `review`；否则 `keep`。维度可通过配置 `enabled = false` 关闭。
+- **扫描流水线**：`scanner` 收集文件与元数据 → 逐张解码 → 按启用维度调用 `measure` → 有 `finish_batch` 的维度追加跨图 flag（`duplicates`）→ `aggregate_verdict` → 报告。解码失败时 `technical` 产出 `decode_failed` fail，其余视觉维度跳过，CLI 不崩溃。
+- **配置单一来源**：每个维度的 `DEFAULT_CONFIG` 在代码里；用户 `sieve.toml` 只写覆盖项；`--config` 读到未知键或未知维度名直接报错退出（防拼写错误静默失效）。`--print-config` 打印合并结果与哈希，报告记录应用后的配置与 `config_hash`。
+
+  覆盖示例（数值仅示意，最终值在 T3 到 T7 校准后写入模块 `DEFAULT_CONFIG`）：
+
+  ```toml
+  [technical]
+  enabled = true
+  luma_std_fail = 8.0
+  hist_peak_fail = 0.45
+
+  [layout]
+  enabled = true
+
+  [duplicates]
+  enabled = true
+  dhash_max = 10
+  color_delta_max = 10.0
+  zmad_max = 0.15
+  ```
+- **报告 schema**：含 `schema_version`、`tool_version`、`root`、`config_hash`、`config`、`images`。`report.tsv` 一行一张：路径、verdict、命中的维度与 code、各维度关键 measure。
+- **review.html**：单文件自包含，缩略图以 160px JPEG quality 70 的 base64 内嵌，不访问网络；按 verdict 和 flag 数排序，卡片显示缩略图、文件名、verdict、每条 flag 的中文理由与 evidence；原生 JS 做维度 / verdict 过滤。超过 2000 张时默认只内嵌 reject 与 review，可在配置中改。
+- **安全边界**：`scan` 不允许把 `-o` 输出目录放进被扫描根目录内部，避免污染源目录；`apply` 读报告后先校验文件实际 SHA-256 与报告一致，再移动；只调用 `shutil.move`，目标重名加序号，不覆盖；不出现 `unlink / rmtree / os.remove`。
+- **可复现**：遍历排序稳定，量化 / 聚类用固定参数，同一输入同一配置产出内容一致的 JSON（时间戳只放总运行元信息，不参与图片记录）。
+
+### 文件结构
+```
+pattern-sieve/
+├── pyproject.toml
+├── README.md
+├── AGENTS.md
+├── .gitignore                   # sieve-out/ 待筛选_*/ __pycache__/ .pytest_cache/ *.egg-info/
+├── src/pattern_sieve/
+│   ├── __init__.py              # __version__
+│   ├── cli.py                   # Typer: scan / apply
+│   ├── scanner.py               # 发现图片、读 PNG 文本块、回填 generations.log、算文件 SHA-256
+│   ├── model.py                 # PromptMeta / Flag / DimensionResult / ImageRecord / Verdict / 聚合
+│   ├── prompt_meta.py           # 提示词规范化与解析 → PromptFields（未知片段保留）
+│   ├── prompt_terms.py          # 版式 / 配色 / 风格词表数据（实测 168 片段整理）
+│   ├── palette_names.py         # 命名色词典（提示词颜色词 + 基础色）→ sRGB / Lab
+│   ├── config.py                # 默认配置合并、TOML 校验、配置哈希、--print-config
+│   ├── dimensions/__init__.py   # 注册表 + pkgutil 自动导入
+│   ├── dimensions/technical.py
+│   ├── dimensions/layout.py
+│   ├── dimensions/palette.py
+│   ├── dimensions/metadata.py
+│   ├── dimensions/duplicates.py
+│   ├── report.py                # report.json / report.tsv / review.html
+│   └── mover.py                 # apply：哈希校验 + 搬运 + mapping.tsv
+└── tests/
+    ├── fixtures.py              # Pillow 合成图工厂（带 / 不带 PNG 文本块）
+    ├── test_scanner.py
+    ├── test_prompt_meta.py
+    ├── test_technical.py
+    ├── test_layout.py
+    ├── test_palette.py
+    ├── test_metadata.py
+    ├── test_duplicates.py
+    ├── test_config.py
+    ├── test_report.py
+    ├── test_cli.py
+    └── test_e2e.py
+```
+
+### CLI 形状
+```bash
+sieve scan DIR                      # 只读；默认输出 ./sieve-out/{report.json,report.tsv,review.html}
+sieve scan DIR -o OUT --config sieve.toml --only-failed
+sieve scan DIR --print-config       # 打印合并后的有效配置与 config_hash，不写报告
+sieve apply OUT/report.json --dest DIR              # dry-run，列出将要搬动的文件
+sieve apply OUT/report.json --dest DIR --yes        # 校验哈希后搬运 reject 与 review 两个桶
+sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 这一个桶
+```
+
+- **两个桶**指 `待筛选_<时间戳>/reject/` 与 `待筛选_<时间戳>/review/` 两个子目录。默认 `--verdict both` 两桶都搬；`--verdict reject` 或 `--verdict review` 只搬其中一个桶，另一个桶的图片留在原地。
+- **目录都由参数指定**：扫描目录是 `sieve scan` 的位置参数，报告输出是 `-o`，搬运目标是 `--dest`。代码不读取任何写死路径。
+
+## Verification strategy
+- Test decision: TDD。每个维度先写失败测试再实现；`tests/fixtures.py` 用 Pillow 现场生成合成图（纯色、模糊图、边框图、无缝与断缝图、渐变图、配色图、近重复对、带 / 不带文本块、损坏文件）。
+- Evidence: `.omo/evidence/task-<N>-pattern-sieve.log`，外加 `.omo/evidence/calibration.md`（各指标分布、选定阈值、被命中样本编号）。
+- **真实语料验证（不是单测替代）**：每个维度落地后对 97 张实图（含新增尺寸）跑一遍，打开 `review.html` 或查看单张样本，确认 flag 与肉眼判断一致。阈值错了改规则，不能跳过或硬编码样本编号。
+- **只读不变量**：扫描前后对源目录做文件列表 + 文件字节 SHA-256 清单比对，必须完全一致。
+- **可重复性**：同一输入同一配置跑两次，`report.json` 中 `images` 部分字节一致（忽略顶层生成时间）。
+- **新尺寸不回归**：T3 到 T5 的真实语料核对分别看 1024 / 768 / 512 三档，确认没有因缩放导致的系统性误报；阈值全局一致，不按尺寸分叉。
+
+## Execution strategy
+
+### 并行波次
+- **Wave 1**：T1 脚手架 → T2 扫描 / 元数据 / 提示词解析（关键路径）。
+- **Wave 2**：T3 technical ∥ T4 layout ∥ T5 palette ∥ T6 metadata ∥ T7 duplicates。五个维度各写自己的 `dimensions/<name>.py` 与 `tests/test_<name>.py`，文件互不重叠；注册表用自动发现，不改共享文件。
+- **Wave 3**：T8 配置聚合、verdict、报告、review.html 与 `scan` CLI（依赖全部维度）。
+- **Wave 4**：T9 `apply` 安全搬运、真实语料校准、E2E 与文档。
+
+### 依赖矩阵
+| Todo | 依赖 | 阻塞 | 可并行 |
+| --- | --- | --- | --- |
+| T1 | — | T2 | — |
+| T2 | T1 | T3,T4,T5,T6,T7 | — |
+| T3 | T2 | T8 | T4,T5,T6,T7 |
+| T4 | T2 | T8 | T3,T5,T6,T7 |
+| T5 | T2 | T8 | T3,T4,T6,T7 |
+| T6 | T2 | T8 | T3,T4,T5,T7 |
+| T7 | T2 | T8 | T3,T4,T5,T6 |
+| T8 | T3,T4,T5,T6,T7 | T9 | — |
+| T9 | T8 | F1 到 F4 | — |
+| T10 | T9、F1 到 F4 | — | — |
+
+### 共享写入与隔离
+- T3 到 T7 各自只写 `dimensions/<name>.py` 与 `tests/test_<name>.py`；不碰 `config.py`、`report.py`、`model.py`、`dimensions/__init__.py`。
+- 各维度默认阈值放各自模块的 `DEFAULT_CONFIG`，T8 汇总合并，不并行编辑同一配置文件。
+
+## Todos
+> Implementation + Test = ONE todo. Never separate.
+
+- [x] 1. 脚手架：git init、pyproject、依赖、包骨架、夹具工厂
+  What to do / Must NOT do: `git init`；写 `pyproject.toml`（`requires-python >= 3.11`；依赖 `pillow`、`numpy`、`typer`、`rich`；dev 依赖 `pytest`；`[project.scripts] sieve = "pattern_sieve.cli:main"`）；用 `pip install --break-system-packages -e '.[dev]'` 安装，超时则加 `--timeout 120 --retries 5`，或换 `-i` 镜像 / 本地 wheel；建 `src/pattern_sieve/` 骨架与 `tests/`；`tests/fixtures.py` 提供 Pillow 合成图工厂（纯色、棋盘、高斯模糊、粗边框、无缝平铺、断缝、渐变、指定主色、近重复对、`PngInfo` 文本块、损坏文件）；`cli.py` 先支持 `--version` 与 `scan/apply --help`；写 `.gitignore`。Must NOT 引入 torch / opencv / scipy / 模型权重；Must NOT 修改 image-creator 或 pic_purge。
+  Parallelization: Wave 1 | Blocked by: — | Blocks: T2
+  Acceptance criteria: `python3 -m pytest` 退出 0；`sieve --version` 输出 `0.1.0`；`python3 -c "import pattern_sieve"` 成功；`git status` 干净（提交后）。
+  QA scenarios: `sieve --version` → exit 0；`sieve scan --help` 列出 option；夹具工厂生成的各类图片能被 Pillow 重新打开。
+  Commit: Y | chore: scaffold pattern-sieve project
+
+- [x] 2. 扫描、元数据读取与提示词解析
+  What to do / Must NOT do: 写测试后实现。`scanner.py`：`scan_images(root, extensions, recursive=True) -> list[Path]`（排序、跳过软链与损坏文件并记 warning）；`read_metadata(path) -> RawMeta`（读 PNG `tEXt` 的 `prompt / seed / style / sha256 / timestamp`；缺失字段时在同目录 `generations.log` 按文件名回填完整提示词；记录 `prompt_source`；计算文件实际 SHA-256）；`prompt_terms.py` 放词表数据；`prompt_meta.py`：`parse_prompt(text) -> PromptFields`，先规范化连字符（U+2010 到 U+2015 → `-`）再按逗号切段，用词表拆出 `motif / colors / base / layout / style`，未识别片段进 `raw_extra`，不猜，任何片段不得丢弃；`model.py` 定义类型与 `aggregate_verdict(results) -> Verdict`。`ImageRecord.meta.content_sha256` 保存文本块里的 `sha256` 字段，`ImageRecord.sha256` 保存文件实际哈希，两者分开。Must NOT 把 `content_sha256` 与文件哈希比较并报错；Must NOT 因缺提示词抛错；Must NOT 在该步计算视觉指标。
+  Parallelization: Wave 1 | Blocked by: T1 | Blocks: T3,T4,T5,T6,T7
+  Acceptance criteria: `python3 -m pytest tests/test_scanner.py tests/test_prompt_meta.py` 全过。对真实语料跑扫描脚本：97 张全部识别，97/97 `prompt_source` 非 `none`，97/97 有 `prompt_full`（来自 log）；168 个不同片段全部归类（`motif / colors / base / layout / style` 或 `raw_extra`），无丢弃；各字段非空比例写到证据日志。
+  QA scenarios: 合成 PNG 带 5 个文本块 → 字段齐全；无文本块 JPG → prompt 为空、source=none、不报错；只有 `generations.log` 的图 → `prompt_full` 回填；`output/4/` 子目录使用自己的 `generations.log`；损坏文件 → 跳过并记 warning；真实目录 → 97 张、顺序稳定；`sd-portrait_168369520651` 与 `sd-portrait_175254863895` 的 prompt 解析出 `base`、`layout` 字段；U+2011 变体 `cream‑greige base` / `border‑free seamless repeat` 与 ASCII 版本解析一致；每张恰好 1 个 base 字段（97/97）；任意片段都不丢失。
+  Commit: Y | feat(scanner): scan images, read SD metadata, parse prompt fields
+
+- [x] 3. `technical` 维度：技术质量
+  What to do / Must NOT do: 写测试后实现 `dimensions/technical.py`，`@register("technical")`。指标：解码失败、最小边、长宽比、luma mean / std、暗部剪切（≤8）与高光剪切（≥247）比例、Laplacian 方差（3×3 核 `[0,1,0; 1,-4,1; 0,1,0]`）、luma 直方图峰占比（32 bin）与 |luma − median| ≤ 8 比例、HSV 平均饱和度、高频残差 MAD（luma 与 3×3 均值模糊之差的 median absolute deviation）。PNG 带 alpha 时先在白底合成再算。规则：解码失败 / 过小 → fail；近纯色用「luma std 低 且 直方图峰占比高」双条件 → fail；`472894996496` 这类合法稀疏图 std 8.7、峰占比 0.97，不能只凭峰值误杀；模糊 / 曝光 / 高噪 → warn。默认阈值写在模块 `DEFAULT_CONFIG` 并在真实 97 张上校准；分布与命中记录写入 `.omo/evidence/calibration.md`。Must NOT 仅凭 Laplacian 低直接 fail（大面积纯色图的正常特征）；Must NOT 写死 1024 尺寸阈值（统一先缩到短边 512）。
+  Parallelization: Wave 2 | Blocked by: T2 | Blocks: T8 | Can parallelize with: T4,T5,T6,T7
+  Acceptance criteria: `python3 -m pytest tests/test_technical.py` 全过；真实语料命中 `sd-portrait_143017312256` 与新尺寸 `463320055820` / `467228426259` / `464996401167` / `465549918224` / `457321152515` 等 near_uniform fail（6 张）；`165507825670` / `170679468047` / `472894996496` 等命中 low_contrast warn（不升级为 fail）；`144639328256` 由 layout / palette 命中；打开 `review.html` 或单张样本肉眼复核一致；不出现大面积误杀（正常图 ≤ 个位数命中并可解释）。
+  QA scenarios: 纯色图 → 近纯色 fail；锐利棋盘与其高斯模糊版本 → 模糊分显著下降；全白 / 全黑 → 曝光 warn；带 alpha 的透明 PNG → 白底合成后正常计算；损坏文件 → 记录 decode 失败；真实 97 张按 512 / 768 / 1024 分档核对 → 命中集与肉眼一致；合法稀疏单花 `472894996496` 不误杀。
+  Commit: Y | feat(technical): add technical quality dimension
+
+- [x] 4. `layout` 维度：构图、边框、接缝与位置
+  What to do / Must NOT do: 写测试后实现 `dimensions/layout.py`，`@register("layout")`。指标：外环带边缘能量占比（外环 4% 带梯度能量 / 全图，边框检测）、内容覆盖率 / 留白率、边缘密度、中心区（中央 40% 面积）与四角区能量占比、象限能量熵、左右对称相关、上下 / 左右循环接缝错位比（首尾列或行平均差 / 内部相邻列或行平均差）、低频渐变能量（8×8 降采样后的变化幅度）。提示词感知规则：`border-free / seamless / open layout` 对照边框与接缝；`thin / solid / wide / double border` 对照边框检测；`sparse / ample negative space` 对照边缘密度与留白；`centered / medallion` 对照中心能量，`four corner` 对照四角能量，`scattered` 对照象限分散度；`no gradients / no shadow` 对照渐变能量。缺字段跳过对应规则。阈值校准并写入 `calibration.md`。Must NOT 宣称识别母题；Must NOT 对缺 prompt 的图套用版式对照项；layout 的所有对照类 flag 默认 warn（与宽容一致），不产生 fail。
+  Parallelization: Wave 2 | Blocked by: T2 | Blocks: T8 | Can parallelize with: T3,T5,T6,T7
+  Acceptance criteria: `python3 -m pytest tests/test_layout.py` 全过；真实语料命中 `sd-portrait_175254863895`（厚框）、`sd-portrait_168369520651`（提示词要双层边框但无框），以及新尺寸 `468570144768` / `470809509898`（画板 / 画框）；满版密纹对照 `sparse` 的样本出现 warn；512 / 768 / 1024 三档分别核对；命中编号记录在 `calibration.md`。
+  QA scenarios: 合成粗边框方形 → 边框 flag；无缝平铺图与边缘断开的图 → 接缝指标区分；纯色中央矩形与满版纹理 → 留白 / 密度区分；水平渐变图 → 渐变能量 flag；提示词只有 `border-free` 的满版图 → 命中；无 prompt 图 → 不出现 prompt 相关 flag。
+  Commit: Y | feat(layout): add layout, border, seam and position dimension
+
+- [x] 5. `palette` 维度：配色与提示词颜色一致性
+  What to do / Must NOT do: 写测试后实现 `palette_names.py`（命名色表：提示词出现的 cream / oat / greige / dusty blue / terracotta / mint green / warm rust / charcoal / peach / ivory / sand 等 + 基础色，映射到 sRGB 与 CIELAB）与 `dimensions/palette.py`，`@register("palette")`。指标：中位切分量化 6 色的主色与占比（在短边 256 图上，固定参数）、每色最近命名色与 CIELAB 距离、背景 / 底色主色、平均饱和度与色度。规则：`X base` 的底色命名距离过远 → warn；`black and white` 但色度高 → fail；`muted / pastel` 但饱和度高 → warn；提示词明确列出的颜色全部缺席 → warn。Must NOT 用全局"好看"标准判配色；每条 flag 必须引用提示词字段或数值；未知颜色词进 `raw_extra` 不触发规则。阈值校准并写入 `calibration.md`。
+  Parallelization: Wave 2 | Blocked by: T2 | Blocks: T8 | Can parallelize with: T3,T4,T6,T7
+  Acceptance criteria: `python3 -m pytest tests/test_palette.py` 全过；真实语料命中 `sd-portrait_172946423827`（灰底对照 `off-white base`）与 `sd-portrait_165507825670`（实际青蓝 / 黄对照暖色提示词）；彩色图配 `black and white` 提示词的合成用例 fail；命中编号记录；512 / 768 / 1024 三档无系统性偏差。
+  QA scenarios: 合成米色底图 + `cream base` → 通过；蓝底图 + `cream base` → 命中；高饱和图 + `black and white` → fail；`muted` + 高饱和图 → warn；未知颜色词 prompt → 跳过；无 prompt → 跳过对照。
+  Commit: Y | feat(palette): add palette and prompt color dimension
+
+- [x] 6. `metadata` 维度：元数据与文件名一致性
+  What to do / Must NOT do: 写测试后实现 `dimensions/metadata.py`，`@register("metadata")`。检查：`prompt / seed / style / timestamp` 是否存在（缺 prompt → warn，其他缺 → warn）；文件名是否等于 `<style>_<seed>_<content_sha[:8]>.png`（不一致 → warn）；文件名中的 style / seed 是否与文本块一致（不一致 → warn）；`generations.log` 回填是否成功记录在 `prompt_source`。**不比对 `content_sha256` 与文件实际 SHA-256**，这一点在代码注释与 README 里写清楚原因。Must NOT 产生文件级 fail，除非实现遇到不可归类的元数据矛盾（默认全部 warn）。
+  Parallelization: Wave 2 | Blocked by: T2 | Blocks: T8 | Can parallelize with: T3,T4,T5,T7
+  Acceptance criteria: `python3 -m pytest tests/test_metadata.py` 全过；真实语料 97 张的元数据维度全部通过（若有不一致，列出编号与原因）；合成改文件名、改 seed 字段、缺 prompt 的样例分别命中对应 warn。
+  QA scenarios: 正常真图 → 无 flag；复制并重命名文件 → 文件名不一致 warn；把文本块 seed 改成别的值 → seed 不一致 warn；无 prompt 图 → warn；`content_sha256` 与文件哈希不同 → 无 flag。
+  Commit: Y | feat(metadata): add metadata consistency dimension
+
+- [x] 7. `duplicates` 维度：重复与近重复簇
+  What to do / Must NOT do: 写测试后实现 `dimensions/duplicates.py`，`@register("duplicates")`。每张图在 `measure` 里计算文件 SHA-256、8×8 dHash 64 bit（9×8 灰度 LANCZOS 后相邻像素比较）、32×32 标准化亮度签名与平均 RGB，签名放 `DimensionResult.artifacts`。跨图逻辑放 `finish_batch(records, config)`：SHA-256 精确分组；dHash 汉明距离 ≤ 阈值生成候选；候选再过两道门控：平均 RGB 欧氏距离 ≤ `color_delta_max` 且 32×32 标准化亮度签名 MAE ≤ `zmad_max`（起点 10 与 0.15，按校准调整）；全部通过才成簇，簇大小 > 1 → warn。输出簇成员、两两距离、两道门控数值、代表图（引用 technical 分数；technical 未启用时取文件名序第一张）。默认阈值写进 `DEFAULT_CONFIG`。Must NOT 仅凭 dHash 成簇；Must NOT 自动删除或移动任何文件；Must NOT 因重复簇把成员判成 fail；Must NOT 读入整像素图做全量两两比较。
+  Parallelization: Wave 2 | Blocked by: T2 | Blocks: T8 | Can parallelize with: T3,T4,T5,T6
+  Acceptance criteria: `python3 -m pytest tests/test_duplicates.py` 全过；真实 97 张：dHash 候选 8 对，全部被门控拒绝（实测最小 RGB 差 11.4、MAE 0.78；假阳性对 `144639328256` vs `467228426259` 不同簇），最终 0 簇；合成缩放 50% 与 JPEG q80 近重复通过门控（RGB 差 0.2 到 0.8、MAE 0.01）并同簇；初始 53 张子集 0 候选；两张无关图不同簇。
+  QA scenarios: 精确相同文件 → 同簇；缩放 50% / JPEG q80 副本 → 同簇（dHash、RGB 差、MAE 全部过门控）；无关图 → 不同簇；真实假阳性对 `144639328256` vs `467228426259` → 不同簇；真实 97 张 → 最终 0 簇；阈值调小后候选减少并可全部消失。
+  Commit: Y | feat(duplicates): add exact and dHash duplicate clustering
+
+- [x] 8. 配置聚合、报告、review.html 与 `scan` CLI
+  What to do / Must NOT do: 写测试后实现 `config.py`（合并全部维度 `DEFAULT_CONFIG` 与 `--config` TOML 覆盖；未知键 / 未知维度报错退出 2；输出有效配置与 SHA-256 哈希）、`report.py`（`report.json` 含 schema_version / tool_version / root / config_hash / config / images；`report.tsv` 一行一张；`review.html` 自包含，base64 160px JPEG 70 缩略图，按 verdict 与 flag 数排序，显示理由与 evidence，原生 JS 过滤，>2000 张默认只内嵌 reject + review）、`cli.py` 的 `scan` 子命令（`-o/--out` 默认 `./sieve-out`，`--config`、`--only-failed`、`--print-config`、`--quiet`；Rich 汇总：总数、三态计数、各维度命中数、Top 可疑文件；输出目录若位于扫描根目录内部则报错退出 2）。流水线按维度 `enabled` 过滤；解码失败时 `technical` 记 fail、其余视觉维度跳过；全部 `measure` 完成后调用各维度 `finish_batch(records, config)` 追加跨图 flag，再聚合 verdict 并写报告。Must NOT 在 `scan` 中搬运或改写源文件；Must NOT 访问网络；Must NOT 让损坏图导致 CLI 崩溃。
+  Parallelization: Wave 3 | Blocked by: T3,T4,T5,T6,T7 | Blocks: T9
+  Acceptance criteria: `python3 -m pytest tests/test_config.py tests/test_report.py tests/test_cli.py` 全过；真实语料 `sieve scan /home/opencode/oc-project/image-creator/output -o /tmp/sieve-real` 退出 0，生成三份文件；扫描前后源目录文件哈希清单一致；`review.html` 离线打开可见缩略图与 flag 理由。
+  QA scenarios: 夹具目录 4 张 → 汇总计数正确；夹具含损坏图 → CLI 不崩溃，该图 reject；夹具含近重复对 → duplicates 的 finish_batch flag 出现在报告里；`report.json` 可被 `json.load` 解析且每张有 verdict 与 flags；同一输入跑两次 images 部分一致；`--config` 改阈值后结论变化；未知配置键 → exit 2；`-o` 指向源目录内部 → exit 2；`--only-failed` 只列 reject / review；`--print-config` 打印配置且不写报告；真实语料端到端通过。
+  Commit: Y | feat(cli): add config, reports, review sheet and scan command
+
+- [x] 9. `apply` 安全搬运、真实语料校准、E2E 与文档
+  What to do / Must NOT do: 写测试后实现 `mover.py` 与 `apply` 子命令：读 `report.json`，对每张待搬图重新计算文件 SHA-256，与报告不一致则跳过并记录 drift；按 verdict 把 `reject` / `review` 搬进 `<dest>/待筛选_<时间戳>/{reject,review}/`，同名冲突加 `-1`、`-2` 后缀不覆盖；写 `mapping.tsv`（原路径、目标路径、verdict、dimension、code、reason）；默认 dry-run 只打印移动计划，`--yes` 才动文件；默认 `--verdict both` 两桶都搬，`--verdict reject` 或 `--verdict review` 只搬其中一个桶、另一桶留原地；源文件已不存在则跳过并记录。对真实 97 张做全量校准，更新各维度默认阈值并写 `.omo/evidence/calibration.md`。写 `README.md`（中文：安装、快速开始、维度表、配置说明、review.html 说明、安全边界）与 `AGENTS.md`。Must NOT 删除任何文件；Must NOT 搬 `keep`；Must NOT 覆盖已有文件；Must NOT 对真实源目录执行 `--yes`（只在副本上做 E2E）。
+  Parallelization: Wave 4 | Blocked by: T8 | Blocks: F1 到 F4
+  Acceptance criteria: `python3 -m pytest` 全绿；真实语料的**副本**上 `apply --yes` 后：keep 原地不动，reject / review 进桶，`mapping.tsv` 行数等于搬动文件数，文件哈希不变；真实源目录始终未被写入；README 命令可复制执行；`calibration.md` 含各维度分布与阈值依据。
+  QA scenarios: 干跑 `apply` → 0 文件移动；`--yes` → 分桶与 mapping 正确；篡改副本中一张图后 `apply` → 该图被跳过并记 drift；同名冲突 → 序号后缀；源文件缺失 → 跳过并记录；对真实源目录跑 `scan` → 前后哈希清单一致。
+  Commit: Y | feat(apply): safe verified moves, calibrate thresholds, add docs
+
+- [ ] 10. （二期可选，已批准）模型管理、`semantic` 维度与 ML 验收
+  What to do / Must NOT do: 实现 `models.py`、`dimensions/semantic.py`、`sieve models fetch/list`、可选 extra 依赖与 `pytest -m ml`；下载只拉模型文件，不上传任何图片或提示词。Must NOT 让默认安装或默认 pytest 依赖模型 / 网络；Must NOT 在 `enabled=false` 时加载模型。详细设计见 Phase 2 一节。
+  Parallelization: Phase 2，F1 到 F4 之后 | Blocked by: T9 | Blocks: —
+  Acceptance criteria: 缺依赖 / 缺模型报中文错误 exit 2；默认 `pytest` 仍全绿且不联网；`pytest -m ml` 在模型已缓存时通过；对 97 张输出相似度与美学分并写 `calibration.md`，`sd-portrait_172946423827` 与 `sd-portrait_165507825670` 的图文相似度低于匹配样本；OCR 能报出语料中的文字（若有）。
+  QA scenarios: `sieve models list` 空缓存 → 提示先 fetch；未装 `ml` extra 开启 `semantic` → exit 2 中文提示；缓存目录只读 → 明确错误；抽样 3 张跑 CLIP 分数方向正确；默认 `enabled=false` 时不加载模型。
+  Commit: Y | feat(semantic): add optional CLIP, aesthetic and OCR dimension
+
+## 阈值校准与人工复核门
+
+- 阈值口味已确认：宽容。客观项 fail，主观 / 内容相关项 warn。
+- T8 完成后，对真实 97 张跑 `sieve scan`，把 `review.html` 路径与命中摘要发给你过目，确认没有明显误杀后默认值标记 calibrated。
+- 你若不回复，T9 按已确认的宽容默认值继续，不阻塞执行。
+
+## Phase 2：ML 维度 T10（已批准，T9 与 F1 到 F4 完成后再开始）
+
+- **依赖**：`pyproject.toml` 增加 optional extra `ml = ["onnxruntime>=1.18", "tokenizers>=0.19", "rapidocr-onnxruntime>=1.3"]`；默认安装不包含。缺依赖时启用 `semantic` 报中文错误并退出 2，不自动安装。
+- **模型缓存**：`sieve models fetch` 下载到 `${XDG_CACHE_HOME:-~/.cache}/pattern-sieve/models/`，清单 `manifest.json` 记录每个模型的来源 URL、SHA-256、文件大小；下载后校验哈希，之后离线可用；`--mirror` 可指定 hf-mirror.com 或本地目录；模型不进 git。`sieve models list` 显示已缓存模型。
+- **组成**：
+  - CLIP（ViT-B/32 ONNX 图像 + 文本编码器）算 prompt-image 余弦相似度，优先用 `prompt_full`，没有则用 `prompt_base`。
+  - 美学分：CLIP 图像特征上的线性回归头（LAION aesthetic predictor ONNX），输出 1 到 10 分。
+  - OCR：RapidOCR ONNX 检测文字 / 水印，返回文本框数与识别出的文本片段。
+  - NSFW 可选，默认关闭。
+- **模块**：新增 `models.py`（缓存路径、下载、校验、加载）与 `dimensions/semantic.py`（`@register("semantic")`，`DEFAULT_CONFIG` 默认 `enabled=false`，阈值与其他维度同一套配置合并与报告机制）。首版结构里不预建这两个文件。
+- **规则**：图文相似度低 → warn；美学分低 → warn（默认宽容，不直接 reject）；OCR 检出文字 → warn。每条 flag 带 evidence（相似度、分数、OCR 文本片段），阈值写入 `calibration.md`。
+- **验收**：`python3 -m pytest` 仍不依赖网络与模型；缺依赖 / 缺模型报中文错误 exit 2；`pytest -m ml` 在模型已缓存时跑真实推理；对 97 张产出相似度与美学分，`sd-portrait_172946423827`（`clouds, off-white base`）与 `sd-portrait_165507825670`（`rainbow, warm rust`）的图文相似度应低于匹配样本，记录数值；若语料中有文字则 OCR 能报出。
+
+## Final verification wave
+> Runs in parallel after ALL todos. ALL must APPROVE.
+- [x] F1. 计划合规审计：核对 T1 到 T9 全部完成、测试全绿、首版无范围蔓延（首版无 ML、无删除、无 GUI）；T10 是已批准的二期权项，完成后单独核对。
+- [x] F2. 代码质量：`ruff check src/ tests/`（若可用）、公开函数类型注解齐全、无死代码、无调试输出、无 `unlink / rmtree / os.remove`。
+- [x] F3. 真实语料 QA：`sieve scan /home/opencode/oc-project/image-creator/output -o /tmp/sieve-final`，打开 `review.html` 人工核对：近纯色样本命中、`sd-portrait_175254863895` 边框命中、`sd-portrait_168369520651` 缺边框命中、`sd-portrait_172946423827` 与 `sd-portrait_165507825670` 配色命中、dHash 假阳性对经门控后无最终簇、元数据无告警；按 1024 / 768 / 512 分档核对无系统性误报；`report.json` 中每条 flag 都有 reason 与 evidence；真实目录扫描前后哈希清单一致。
+- [x] F4. 场景与边界审计：`apply` 只调用 `shutil.move`、默认 dry-run、搬运前校验 SHA-256、不覆盖同名；代码无网络调用；`image-creator` 与 `pic_purge` 未被修改。
+
+## 风险与缓解
+| 风险 | 影响 | 缓解 |
+| --- | --- | --- |
+| 传统 CV 阈值对未见风格误判 | 正常图被大量标 review | 客观项才 fail；内容相关项默认 warn；阈值全部可配；在 97 张真实图（含 768 / 512 尺寸）校准并留证据 |
+| 提示词词典覆盖有限 | 部分图片的字段识别不到 | 未知词保留到 `raw_extra` 且不触发规则；词典集中常量化便于扩充；解析覆盖率写进证据日志 |
+| 配色命名主观（cream 与 beige 接近） | 配色误报 | CIELAB 距离 + 容忍度；只对照提示词颜色，不做全局审美判断；默认 warn |
+| `sha256` 字段被误当文件哈希 | 全部图片误报 | 已实测 97/97 并写入计划：只核对文件名 / seed / style；文件哈希另行计算，注释与 README 写清 |
+| `generations.log` 可能不完整（初始阶段 26/53，现 97/97） | 依赖 log 的规则缺口 | PNG 内嵌元数据为主，log 只回填完整提示词；缺字段跳过对应规则 |
+| dHash 低对比假阳性或漏掉改色 / 镜像重复 | 重复误报或漏报 | 实测 8 对 ≤10/64 全为假阳性；dHash 仅做候选，加 RGB 差与 32×32 结构 MAE 门控后才成簇；只报告不删；阈值可调；二期可加翻转比对 |
+| 提示词含 U+2011 连字符 / 168 片段词表覆盖 | 字段解析漏词 | 解析前统一连字符；词表集中在 `prompt_terms.py`；168 片段归类覆盖表 + 不丢弃属性测试 |
+| 768 档整体更低对比（luma std 中位 32.1） | 技术质量维度对 768 误报增多 | 指标统一缩到短边 512；阈值全局一致；512 / 768 / 1024 分档核对；稀疏合法图不因峰占比高 fail |
+| 大语料 `review.html` 体积大 | 浏览器卡顿 | 160px JPEG 70 缩略图、懒加载、超过 2000 张默认只嵌 reject 与 review |
+| `apply` 误搬 / 搬过期文件 | 文件被放到错误位置 | 默认 dry-run；`--yes`；搬运前 SHA-256 校验；只搬不删；写 `mapping.tsv`；同名不覆盖 |
+| `venv` 缺 ensurepip | 安装失败 | 用 `pip --break-system-packages -e '.[dev]'`；README 写清；兜底 `PYTHONPATH=src` |
+| pip 下载 numpy 超时（实测 ReadTimeoutError） | 依赖装不上，T1 卡住 | 重试 `--timeout 120 --retries 5`；`-i` 换镜像或本地 wheel 离线安装；不依赖 sudo |
+| 二期模型下载受限或体积大 | T10 失败或耗时 | 默认关闭不影响首版；`--mirror` 或本地目录；模型不进 git；缺模型报错退出 |
+
+## Commit strategy
+- 每个 todo 一个 commit：首版 T1 到 T9 共 9 个，二期 T10 为可选第 10 个；Conventional Commits：`type(scope): summary`。
+- 测试与实现同一 commit。
+- 提交 `src/`、`tests/`、`README.md`、`AGENTS.md`、`.omo/plans/`、`.omo/evidence/`；不提交 `sieve-out/`、`待筛选_*/`、模型文件等运行产物。
+
+## Success criteria
+- [x] `python3 -m pytest` 全部通过（单元 + 配置 + 报告 + CLI + E2E）。
+- [x] `sieve scan` 对 97 张真实 SD1.5 图片（含新增 768 / 512 尺寸）一次跑通，输出 `report.json`、`report.tsv`、`review.html`。
+- [x] 人工抽查 `review.html`：近纯色、厚框、缺框、配色不符等明显问题样本被命中，理由可读、可追溯到 evidence 与阈值或提示词字段；元数据维度无误报。
+- [x] 重复维度在合成夹具上正确分簇；真实 97 张的 8 对 dHash ≤10/64 候选经颜色与结构门控全部过滤，最终 0 簇；合成缩放 / JPEG 近重复通过门控。
+- [x] 提示词 97 张 168 个片段全部归类且无丢弃；U+2011 变体与 ASCII 版本解析一致。
+- [x] 新尺寸 768 / 512 样本在技术质量、构图、配色三维分别核对无系统性误报。
+- [x] `sieve apply` 默认 dry-run；`--yes` 只搬 reject / review，搬运前校验 SHA-256，只搬不删，产出完整 `mapping.tsv`，同名不覆盖。
+- [x] 阈值默认值集中在代码内，`sieve.toml` 只做覆盖；未知配置键报错；报告记录 `config_hash`。
+- [x] `scan` 前后源目录文件列表与文件 SHA-256 完全一致；`-o` 指向源目录内部被拒绝。
+- [x] README 与 AGENTS.md 就位，命令可复制即用。
+- [ ] （二期 T10，可选）`sieve models fetch` 校验哈希并缓存模型；`enabled=true` 时 `semantic` 维度输出图文相似度、美学分与 OCR 告警；默认安装与默认测试不受影响。
+
+## 待补充的验证样本（已记录，后续可由用户提供）
+
+2026-12-26 用户已在同一目录补充其他尺寸的图片，97 张语料已包含 20×768 与 20×512 新样本。其他类型暂未提供，后续可补：
+- [ ] 带人工“好 / 坏”标注的边界样本，约 20 到 30 张
+- [ ] 不同格式与无元数据图片：JPG / WebP、无提示词文本块
+- [ ] 其他 SD1.5 风格 / 提示词模板（当前全部 `sd-portrait`）
+- [ ] 容易误杀的正面样本：提示词本身要求粗边框、黑白、大面积留白、极简大色块
+- [ ] 已知坏样本：糊、重影、文字 / 水印、近纯色、缺边框、配色不符
+- [ ] 跨批次近重复对（当前 97 张已有 8 对 dHash 候选，可直接人工标注）
+
+清单与使用方式见 `.omo/evidence/pending-inputs.md`。提供后只用于真实语料校准与复核，单元测试仍用合成夹具。
+
+## 已确认决定（2026-12-25）
+1. **阈值口味：宽容。** 客观坏图进 reject，主观 / 内容相关项进 review。想更严格在 `sieve.toml` 里调整即可。
+2. **二期 ML 维度：允许。** 见 Phase 2 与 T10，首版不装模型依赖，T9 完成后再做。
+3. **apply 目标结构：默认两桶都搬。** “两个桶”是 `待筛选_<时间戳>/reject/` 与 `待筛选_<时间戳>/review/` 两个子目录。默认 `--verdict both` 两桶都搬；`--verdict reject` 或 `--verdict review` 只搬其中一个桶，另一个桶留在原地。
+4. **筛选范围：用 CLI 参数指定目录。** `sieve scan <DIR>`、`-o <OUT>`、`sieve apply <report> --dest <DIR>`；无提示词的图片走通用阈值；代码不写死目录。

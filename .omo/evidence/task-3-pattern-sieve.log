@@ -1,0 +1,13 @@
+== pytest tests/test_technical.py
+........                                                                 [100%]
+8 passed in 0.30s
+== real corpus technical flags
+{('noisy', 'warn'): 9, ('dark_clipped', 'warn'): 1, ('bright_clipped', 'warn'): 3, ('near_uniform', 'fail'): 6, ('low_contrast', 'warn'): 7}
+  ('4/sd-portrait_102140608521_66c22035.png', 'noisy', 'warn', '高频噪声偏高：MAD 21.0')
+  ('4/sd-portrait_102702776330_25625ec8.png', 'noisy', 'warn', '高频噪声偏高：MAD 18.0')
+  ('4/sd-portrait_97665351681_ff20b1c5.png', 'noisy', 'warn', '高频噪声偏高：MAD 16.0')
+  ('5/sd-portrait_128219807745_f5684be2.png', 'dark_clipped', 'warn', '暗部剪切比例 39.27%')
+  ('5/sd-portrait_128219807745_f5684be2.png', 'bright_clipped', 'warn', '高光剪切比例 42.51%')
+  ('5/sd-portrait_129898250244_d7b500a1.png', 'noisy', 'warn', '高频噪声偏高：MAD 24.0')
+  ('5/sd-portrait_130441412613_ca183905.png', 'noisy', 'warn', '高频噪声偏高：MAD 16.0')
+  ('5/sd-portrait_130993356806_a383f693.png', 'noisy', 'warn', '高频噪声偏高：MAD 49.0')
