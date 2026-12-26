@@ -427,45 +427,67 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 
 **定位**：分析 → 生成对比提示词 → 人工运行生成 → 再 scan → 前后对比。T11 只做分析、生成提示词文件与报告对比，**不自动调用远程 SD 服务、不自动生成图片、不修改 `image-creator`**；未来 `--run-generation` 只保留想法。
 
+**已知基线事实（2026-12-26，真实数据，仅供探索性参考，不进单元测试）**：
+
+- 标签 161 行：good 65 / bad 85 / review 11（review 不参与二分类）；source 为 phase1-97 97 张、image-dir 64 张。`report-real-97.json` 97 张，`report-good-64.json` 64 张；部分 report `prompt_full` 为空但 `prompt_base` / `meta.fields` 有值，清洗时需回退。
+- flag 与人工标签冲突示例：`density_mismatch` 命中 good 48/65（74%）、bad 47/85（55%），不能当优化目标。
+- 特征中位数线索：good 的 edge_density 5.16、laplacian_var 921、saturation 0.49、gradient_energy 16.8；bad 为 14.47、3086、0.38、4.3；`content_coverage` 两类都接近 1，预期低分离度。
+- 语料 prompt 共 168 个不同片段，13 张含 U+2011 非断行连字符；解析前必须 normalize。报告中旧 `meta.fields` 可能与当前解析器不一致，T11 以当前解析器为准。
+
 **输入与数据口径**（所有命令共用 `prompt_analysis.py` service，后续 T13 复用）：
 
 - **标签读取**：抽取共享 `labels.py`（T12 `TriageStore.load_labels` 与 T11 共用），支持 UTF-8 / UTF-8 BOM / GB18030、CRLF、旧 3 列 / 6 列 / 当前 8 列 TSV、`reviwe` 归一化、忽略 `Zone.Identifier` 与空行；保留 `filename,label,note,source,split,sieve_verdict,sha256,location`。`review` 与空标签不参与二分类但单独计数。`--labels` 可指向 `annotation/versions/<v>/labels.tsv`，若同目录有 `manifest.json` 先校验 labels sha 与文件清单（复用 `verify_validation_version`）。
-- **报告读取**：`prompt-report` 与 `prompt-variants` 接受一个或多个 `report.json`（T11 真实数据分布在 `report-real-97.json` + `report-good-64.json`）。合并时按 `sha256` 去重；同一 filename 不同 sha 列出冲突并排除歧义项，不静默选一个。
-- **标签 + 报告 join**：优先用双方 `sha256` 精确匹配；无 sha 时用 filename basename；filename 匹配但 sha 不一致列入 `sha_mismatch` 并排除出标签指标，只出现在报告或只出现在标签的计入 `unlabeled_report_images` / `labels_without_report`，不得静默丢失。报告缺 prompt 文本（`prompt_full` 与 `prompt_base` 都空且 `meta.fields` 也空）计入 `no_prompt`，仍参与人工标签基线与 flag/特征诊断。
-- **Prompt 解析**：统一 `parse_prompt(prompt_full or prompt_base)`（当前解析器重算，避免旧 report.fields 过期）；无文本但有 `meta.fields` 时用 fields；输出 `parser_version`。分组单位：
+- **报告读取**：`prompt-report` 与 `prompt-variants` 接受一个或多个 `report.json`（真实数据分布在 `report-real-97.json` + `report-good-64.json`）。合并时按 `sha256` 去重；同一 filename 不同 sha 列出冲突并排除歧义项，不静默选一个。
+- **标签 + 报告 join**：优先用双方 `sha256` 精确匹配；无 sha 时用 filename basename；filename 匹配但 sha 不一致列入 `sha_mismatch` 并排除出标签指标；只出现在报告或只出现在标签的计入 `unlabeled_report_images` / `labels_without_report`，不得静默丢失。报告缺 prompt 文本（`prompt_full` 与 `prompt_base` 都空且 `meta.fields` 也空）计入 `no_prompt`，仍参与人工标签基线与 flag/特征诊断。
+- **Prompt 解析**：统一 `parse_prompt(prompt_full or prompt_base)`（当前解析器重算，避免旧 `report.fields` 过期）；无文本但有 `meta.fields` 时用 fields；输出 `parser_version`。分组单位：
   - 字段值：`PromptFields` 的 motif / colors / base / layout / style / raw_extra；
   - 短语：`split_segments` 归一化后的每个逗号段（保留原短语文本，不合并单复数）；
   - 模板：排序后的 style + layout 短语签名，用于观察固定模板对 good 率的影响；motif/colors/base 单独作为字段分析。
+  - 同一张图在同一 group key 只计一次（按去重 key 集合），n 是图片数不是出现次数。
 
 **统计口径**：
 
 - 主指标是人工 `good / bad`，不是 flag。每组输出 `n, good, bad, good_rate`，95% Wilson CI（z=1.96，n=0 返回 null），`support_ok = n >= min_support`（默认 5）。
-- 按 `source` 分层输出 `n/good/bad/good_rate`；`source_confounded`（只在一个 source 出现且 n>=min_support）与 `source_inconsistent`（各 source good_rate 相对整体方向相反）显式标记。
+- 按 `source` 分层输出 `n/good/bad/good_rate`，空 source 记为 `unknown`；`source_confounded`（只在一个 source 出现且 n>=min_support）与 `source_inconsistent`（各 source good_rate 相对整体方向相反）显式标记。
 - 多组比较属于探索性分析：必须显示原始样本量与 CI，低样本组单列，不把单短语差异写成结论；排序默认按 Wilson 下界，再按 n 降序。
-- flag 诊断独立于 prompt：对每个 flag code 统计 good/bad 命中率、差值、precision；`flag_conflict = good_hit_rate >= bad_hit_rate`（或 good 命中率 >=20% 且差值不足 5pp），提示不能把该 flag 当优化目标。T10 measures 按标签输出 count/median/IQR/mean 与简单分离度 `abs(median_good-median_bad)/pooled_IQR`，低分离度标记 `low_separation`（如 `content_coverage`）。
-- 冲突/改写规则做成表驱动（`PROMPT_CONFLICT_RULES`）：正向段中出现否定约束（`no ...` / `without ...` / `not ...` / `border-free`）、已知互斥组合（`sparse layout` 对 `dense/busy`、`bold oversized motifs` 对 `tiny/micro/dots/plaid/checkerboard`、`border-free` 对边框类短语等）、重复叠词/重复段；每条规则输出命中样本数、good_rate、与整体基线差和确定性改写建议。
+- 同一 group 内按字段/短语/模板三类分别计算，不把同名 key 跨类合并；MD 每类分表。
+- flag 诊断独立于 prompt：对每个 flag code 统计 good/bad 命中率、差值（pp）、precision；`flag_conflict = good_hit_rate >= bad_hit_rate`（或 good 命中率 >=20% 且 good-bad 差值 <5pp），提示不能把该 flag 当优化目标。T10 measures 按标签输出 count/median/Q1/Q3/IQR/mean 与分离度 `abs(median_good-median_bad)/pooled_IQR`（pooled_IQR 为两类 IQR 均值，底部防 0），低分离度标记 `low_separation` 阈值 0.2；缺失 measure 不计入该指标分母。
+- 冲突/改写规则做成表驱动（`PROMPT_CONFLICT_RULES`）：正向段中出现否定约束（`no ...` / `without ...` / `not ...` / `border-free`）、已知互斥组合（`sparse layout` 对 `dense/busy`、`bold oversized motifs` 对 `tiny/micro/dots/plaid/checkerboard`、`border-free` 对边框类短语等）、重复段/重复叠词；每条规则输出命中样本数、good_rate、与整体基线差和确定性改写建议 `{rule_id, kind, target, evidence, suggestion, affected_n, good_rate}`。
 
 **命令契约**：
 
 - `sieve prompt-report REPORT... --labels PATH [--out DIR] [--min-support 5] [--splits ...]`：默认 `--labels annotation/labels.tsv`；`--splits` 可选过滤 split（默认全部，baseline-161 / pool 可分看）；默认输出目录 `sieve-prompt-out`，写 `prompt-report.md`、`prompt-report.tsv`、`prompt-report.json`，原子写，不改输入文件。
-  - JSON schema 包含：`schema_version, generated_at, tool_version, inputs{reports, labels_path, labels_revision, labels_sha256, splits, min_support}, parser_version`，`summary`（标签总数、joined、good/bad/review/unlabeled/sha_mismatch/no_prompt/去重/歧义计数），`baseline`（good/bad/good_rate/Wilson CI），`groups{fields,phrases,templates}`（每组带 n/source/CI/flags），`flag_diagnostics`、`feature_profiles`、`conflict_rules`、`rewrite_suggestions`、`warnings`、`excluded`。
-  - TSV 一行一个 group（kind,key,n,good,bad,good_rate,wilson_low,wilson_high,support_ok,source_confounded,source_inconsistent）；MD 包含基线、支持度足够的高/低 good 率表、低样本表、source 混杂、flag 冲突、特征画像摘要与改写建议，并显著标注“探索性”。
-- `sieve prompt-variants --prompt-report JSON [--out DIR] [--base-prompt TEXT | --base-file FILE] [--max-base 3]`：基于分析结果生成实验组；输出目录必须为空或不存在（已有文件拒绝覆盖，除非显式 `--overwrite`）。每组生成一个 `正向 || 反向` 单行 prompt 文件，文件名含 base 序号与组别，另写 `variants.jsonl`、`variants.tsv`、`README.md` 与 `suggested-commands.txt`（只写建议命令，不执行）。默认 base 从报告的 good 标签 prompt 中按确定性排序选前 N 个去重 prompt，也可显式传 base；缺少可分析 prompt 时报错。
-- `sieve compare BEFORE_REPORT AFTER_REPORT [--before-labels PATH] [--after-labels PATH] [--out DIR]`：默认输出 `sieve-compare-out`，写 `compare.md`、`compare.json`、`compare.tsv`。比较两部分：
-  - 报告：样本数、verdict 比例及 Wilson CI、各维度/flag 命中率与差值（pp）、measures 中位数变化。
-  - 标签（两边都提供时）：good/bad 率、Wilson CI、差值及 95% CI（Newcombe），reject 变化；只提供一边时只显示单边标签并给出警告，不做前后差值。
-  - 输出前检查 before/after 报告 schema 与空报告；警告维度集合不一致。
+  - JSON schema 包含：`schema_version, generated_at, tool_version, inputs{reports, labels_path, labels_revision, labels_sha256, splits, min_support}, parser_version`，`summary`（标签总数、joined、good/bad/review/unlabeled/sha_mismatch/no_prompt/去重/歧义计数），`baseline`（good/bad/good_rate/Wilson CI），`groups{fields,phrases,templates}`（每组带 key/n/good/bad/review/good_rate/CI/support_ok/sources/source_confounded/source_inconsistent），`flag_diagnostics`、`feature_profiles`、`conflict_rules`、`rewrite_suggestions`、`base_prompt_candidates`（去重 good 标签 prompt，按出现次数降序再文本升序，供 variants 默认选 base）、`warnings`、`excluded`。
+  - TSV 一行一个 group，列：`kind,key,n,review,good,bad,good_rate,wilson_low,wilson_high,support_ok,source_confounded,source_inconsistent,sources_json`；数字格式固定（rate 4 位、CI 4 位），便于 diff。
+  - MD 固定章节顺序：概要/基线、高 good 率字段/短语（support_ok 按 Wilson 下界排序）、高 bad 率、模板、source 分层、flag 冲突、图像特征、冲突规则与改写建议、低样本表、排除与警告、方法说明；开头显著标注“探索性，样本不足/来源混杂项不能直接当结论”。
+- `sieve prompt-variants --prompt-report JSON [--out DIR] [--base-prompt TEXT | --base-file FILE] [--max-base 3] [--overwrite]`：基于分析结果生成实验组。
+  - Base 输入：`--base-prompt` 单条、`--base-file` 每行一条（支持空行/`#` 注释与已有 `正向 || 反向` 行），默认取 `prompt-report.json` 的 `base_prompt_candidates` 前 `--max-base` 个；三个来源互斥。无可用 prompt 报错退出 2。
+  - 变换表（`VARIANT_TRANSFORMS`，确定性顺序，均从同一 base 独立应用）：
+    1. `baseline`：原样输出；
+    2. `drop_repeat_pattern`：删除归一化后精确匹配 `repeating graphic pattern` / `repeatable` / `flat textile print` / `seamless repeat` 的段；
+    3. `negatives_to_negative`：把匹配 `^(no|without|not)` 或 `border-free` 的正向段移入反向提示（按原顺序追加、去重，已有反向提示保留后缀）；
+    4. `drop_dense_motifs`：删除含 `tiny` / `micro` / `dots` / `plaid` / `checkerboard` 词边界的段；
+    5. `keep_good_fields`：按报告统计删除明确负证据段（短语/字段 n>=min_support 且 good_rate <= baseline-0.15，或命中冲突规则 `remove_phrase`），保留高 good 率与样本不足段；不把中性段强行删光。
+  - 变换后正向为空或与另一组结果完全相同则跳过并记录 `skipped`；每条 manifest 记录 `base_id, variant, source_report, source_prompt, positive, negative, edits[{action, segments, reason}], output_file`。
+  - 输出布局：`out/prompts/<base_id>/<nn>_<variant>.txt` 每文件一行 `正向 || 反向`；`out/manifest.jsonl`、`out/variants.tsv`、`out/README.md`、`out/suggested-commands.txt`。文件命名固定 `<base序号>_<variant>` 便于后续标签映射；README 说明按变体目录分别运行并记录 variant 归属。
+  - 输出目录不存在或为空才写；非空且无 `--overwrite` 拒绝（错误码/退出 2）；`--overwrite` 只覆盖已生成文件名，不删除未知文件；先写临时目录再原子 rename（覆盖场景逐文件原子写）。
+  - `suggested-commands.txt` 只写建议命令模板（基于已知 `image-creator --prompt-file <file>` 接口，输出目录/seed 留占位注释），不执行、不假设未确认参数。
+- `sieve compare BEFORE_REPORT AFTER_REPORT [--before-labels PATH] [--after-labels PATH] [--out DIR]`：默认输出 `sieve-compare-out`，写 `compare.md`、`compare.json`、`compare.tsv`。
+  - 报告比较：样本数、verdict 比例及 Wilson CI、各维度/flag 命中率与差值（pp）、measures 中位数变化；两边维度集合不一致给 warning 并列出缺失维度。
+  - 标签比较（两边都提供时）：good/bad 率、Wilson CI、差值及 95% Newcombe CI（由 Wilson 界限计算：`diff=p2-p1; low=diff-sqrt((p2-L2)^2+(U1-p1)^2); high=diff+sqrt((U2-p2)^2+(p1-L1)^2)`），reject 变化；只提供一边时显示单边标签并警告，不做差值。
+  - JSON 结构 `{schema_version, inputs, reports:{before,after,delta}, flags:[...], measures:[...], labels:{before,after,delta,ci_method}, warnings}`；TSV 列 `section,metric,before_n,before_value,after_n,after_value,delta,delta_ci_low,delta_ci_high,note`；MD 固定 before/after/delta 表。
+  - 输入校验：报告 `images` 缺失/为空、非法 JSON 报中文错误退出 2；before/after 均为空时仍输出对比表并警告。
 
 **实现结构**：新增 `src/pattern_sieve/labels.py`（共享标签读取）、`prompt_analysis.py`（join、Wilson、分组统计、flag、特征、规则、比较）、`prompt_variants.py`（变换与文件写入）；`cli.py` 增加三个命令；不新增第三方依赖（只用标准库 + 现有 Pillow/numpy）。
 
 **测试**（合成夹具，不写真实语料）：
 
 - 标签读取兼容 BOM/GB18030/CRLF/3 列/6 列/8 列/`reviwe`/Zone.Identifier 与 T12 行为一致。
-- Wilson CI 已知数值；n=0、n=1、全 good/全 bad 边界；source 分层混杂/inconsistent 标记；min_support 边界。
-- 多报告合并去重、sha/name join、sha_mismatch、ambiguous、unmatched、no_prompt 计数。
-- flag 冲突判定、特征 median/IQR/低分离度；冲突规则每条命中与改写建议；确定性排序与 JSON/TSV/MD 内容断言。
-- variants：四种变换 + baseline、无操作跳过、正向为空处理、`正向 || 反向` 格式、manifest 映射、拒绝覆盖、确定性文件内容。
-- compare：verdict/flag 比例、两边标签 good 率与 CI/差值、单边标签警告、空报告/维度不一致。
+- Wilson CI 已知数值；n=0、n=1、全 good/全 bad 边界；同图去重计数；source 分层混杂/inconsistent 标记；min_support 边界。
+- 多报告合并去重、sha/name join、sha_mismatch、ambiguous、unmatched、no_prompt 计数；`meta.fields` 回退与 U+2011 normalize。
+- flag 冲突判定、特征 median/Q1/Q3/IQR/低分离度；冲突规则每条命中与改写建议；确定性排序与 JSON/TSV/MD 内容断言。
+- variants：五种组别、base 三种来源与互斥、无操作/重复结果跳过、正向为空处理、`正向 || 反向` 格式、manifest 映射、拒绝非空目录、`--overwrite` 不删未知文件、确定性文件内容。
+- compare：verdict/flag 比例与 CI、measures 变化、两边标签 good 率与 Newcombe 差值 CI、单边标签警告、空报告/维度不一致、TSV 行格式。
 - CLI 冒烟与退出码；默认测试完全离线。
 
 **验收与证据**：实现后在真实 `annotation/labels.tsv`（good 65 / bad 85 / review 11）与两份基线 report 上运行 `prompt-report`，把探索性结果写入 `.omo/evidence/t11-prompt-analysis.md` / 输出目录（不进单元测试）；再用生成的 variants 做 3 到 4 组、每组 30 到 50 张的受控生成与人工标注，用 `compare` 验证人工 good 率提升或 bad 率下降、reject 不增加，且 flag 解释与人工判断一致。成功条件是人工标签改善，不是删词刷单一 flag。
