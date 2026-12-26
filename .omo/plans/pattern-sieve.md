@@ -574,42 +574,50 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - 用临时工作区加固定小夹具（合成图片、小 report、预置缺失/未知/sha 变化/目录不一致冲突），启动 `sieve triage serve`，用 `control-ui` 在真实浏览器走：筛选/搜索/分页、单张 G/B/U、备注、批量选择与 Shift 连选、全选当前筛选、批量标注、review→reject 与 keep→reject 移动、整批 undo、collect 预览/确认/撤销、冲突解决与忽略（含 409 重载提示）、scan job 启动/进度/取消/刷新恢复、只读移动拒绝、键盘 G/B/U/Z。
 - 每个场景保存截图 `.omo/evidence/t12-live-<scenario>.png`，并写 `.omo/evidence/t12-live-report.md`：场景、预期、实际、pass/fail、浏览器控制台报错、服务端日志摘要。本机缺浏览器或技能不可用时明确记录跳过原因，不伪造截图或结果。默认 pytest 仍不依赖浏览器与外网。
 
-**执行方案（2026-12-26 确定：WSL 内共享 Playwright + headless Chromium）**
+**执行方案（2026-12-26 确定：WSL 内共享 Playwright + headless Chromium，约 0.5 到 0.75 天）**
 
-- **工具安装与复用（用户级共享，不进项目依赖）**：
+**目标**：在 WSL 内完成 T12 第 7 项真实浏览器验收并留下可复跑工具与证据。**非目标**：视觉像素级对比、多浏览器兼容、性能基准、生产依赖、真实语料、外网请求。
+
+- **工具安装与共享复用（用户级，不进项目依赖）**：
   - 固定浏览器目录 `~/.local/share/playwright`，在 `~/.profile` 与 `~/.bashrc` 设置 `export PLAYWRIGHT_BROWSERS_PATH="$HOME/.local/share/playwright"`；不使用 `/tmp`，不设 `PLAYWRIGHT_BROWSERS_PATH=0`。脚本启动时显式检查该变量存在且可写，缺变量给出 export 命令并退出，不自动下载到默认位置。
-  - `python3 -m pip install --break-system-packages --user playwright`；`python3 -m playwright install chromium` 一次下载到共享目录。不改 `pyproject.toml` / `package.json`，不引入 apt / snap / 宿主机浏览器 / 反向代理。
-  - 安装前检查磁盘剩余空间（至少约 500 MB），记录 `playwright --version`、Chromium 可执行路径、浏览器目录大小；验收脚本只使用现成浏览器，缺少时提示安装命令并非零退出。使用共享目录前验证已有 Chromium 可执行文件存在，避免换 Playwright 版本后误用旧路径。
-- **夹具、数据与隔离**：
-  - 夹具模板 `/tmp/opencode/t12-live-fixture/template`，全部 Pillow 合成图，不使用真实 `annotation/`、真实语料或标签；生成函数固定参数，保证每次图片 sha、report、标签完全一致。优先复用 `tests/fixtures.py` 的合成图函数。
-  - 夹具变体显式定义并由场景注册表引用：`annotation`（筛选/标注/collect/冲突/路径弹窗）、`triage`（三桶移动/目录不一致冲突）、`jobs`（扫描目录 + 足够大的图片集 + 可选 config）、`conflict`（缺失/未知/sha/重复）。每个场景复制模板到独立 scratch，启动独立 `sieve triage serve <scratch/...> --allow-root <scratch>` 子进程，结束时 `SIGTERM` 后必要时 `SIGKILL` 并等待退出；通过场景删除 scratch，失败场景保留到 `/tmp/opencode/t12-live-failures/<scenario>/`。
-- **验收脚本结构**：
+  - `python3 -m pip install --break-system-packages --user playwright`；`python3 -m playwright install chromium` 一次下载到共享目录。不改 `pyproject.toml` / `package.json`，不引入 apt / snap / 宿主机浏览器 / 反向代理。安装前检查磁盘剩余空间（至少约 500 MB），记录 `playwright --version`、Chromium 可执行路径、`du -sh ~/.local/share/playwright`。
+  - 验收脚本只使用现成浏览器，缺少时提示安装命令并非零退出。共用验证：连续两次启动浏览器确认第二次无下载、共享目录大小不变；可选用一个最小临时脚本以相同 `PLAYWRIGHT_BROWSERS_PATH` 启动，确认其他项目可直接复用。
+- **夹具与隔离**：
+  - 模板 `/tmp/opencode/t12-live-fixture/template`，全部 Pillow 合成图，不使用真实 `annotation/`、真实语料或标签；生成函数固定参数，保证每次图片 sha、report、标签完全一致，优先复用 `tests/fixtures.py`。
+  - 夹具变体显式定义并由场景注册表引用：`annotation`（筛选/标注/collect/冲突/路径弹窗）、`triage`（三桶移动/目录不一致冲突）、`jobs`（扫描目录 + 足够大的合成图片集 + 可选 config）、`conflict`（缺失/未知/sha/重复）。每个场景复制模板到独立 scratch，启动独立 `sieve triage serve <scratch/...> --allow-root <scratch>` 子进程；通过场景删除 scratch，失败场景保留到 `/tmp/opencode/t12-live-failures/<scenario>/`。
+- **脚本结构与可复跑性**：
   - 可复跑脚本 `.omo/tools/t12_live_browser.py`（可选工具，不进包、不被 pytest 收集），临时副本 `/tmp/opencode/t12_live.py` 仅用于调试；支持 `--only <scenario>`、`--headed`（WSLg 调试）、`--keep-fixtures`、`--update-report`，默认 headless。
-  - 脚本按“场景注册表”组织：每条记录 `{name, fixture, steps, expected_dialogs, expected_errors, screenshots}`；公共 helper 负责 `start_fixture_server`、`new_context`、`accept_dialog`、`assert_labels`、`assert_actions`、`shot`、`redact`；场景函数只写操作与断言，避免重复启动/清理逻辑。
-  - 结果写结构化 `.omo/evidence/t12-live-results.json`（场景、状态、开始/结束时间、耗时、截图列表、console/pageerror/网络错误、dialog 记录、服务端摘要），再由 `--update-report` 生成 `.omo/evidence/t12-live-report.md`；不手工维护两套 pass/fail 文本。
+  - 场景注册表每条记录 `{name, fixture, steps, expected_dialogs, expected_errors, screenshots}`；公共 helper 负责 `start_fixture_server`、`new_context`、`accept_dialog`、`assert_labels`、`assert_actions`、`shot`、`redact`。场景函数只写操作与断言，不重复启动/清理逻辑。
+  - 结果写结构化 `.omo/evidence/t12-live-results.json`（场景、状态、耗时、截图列表、console/pageerror/网络错误、dialog 记录、服务端摘要），`--update-report` 生成 `.omo/evidence/t12-live-report.md`，不手工维护两套 pass/fail 文本。
 - **服务、浏览器与网络**：
   - 用 `python3 -m pattern_sieve triage serve ... --port 0` 启动真实 CLI，从标准输出解析 token URL；解析失败或 10 秒内未就绪判失败并保留 stderr。服务只绑 `127.0.0.1`，浏览器与 server 同在 WSL，不改 Host/Origin 规则。
-  - 首次访问 token URL 允许 303 到 `/`，后续同 context 使用 cookie；记录服务端 stdout/stderr，写报告前把 token/cookie 替换为 `REDACTED`。每个场景独立 browser context，避免 cookie/localStorage 串场景；验证 session cookie 的 `HttpOnly`、`SameSite=Strict`。
-  - Chromium 默认 headless + 默认 sandbox；若 WSL 内核导致默认启动失败，记录原始错误后再尝试 `args=["--no-sandbox"]` 并在报告注明原因，不静默降级。`context.route` 拦截并 abort 所有非 `127.0.0.1` / `localhost` 请求，记录外部请求列表，出现任何外部请求判失败。
-  - 每个场景开启 Playwright tracing（`screenshots` + `snapshots`），通过时丢弃，失败时保存 `/tmp/opencode/t12-live-failures/<scenario>/trace.zip`；动作默认 5 秒、场景 60 秒超时。
-- **交互、等待与断言**：
-  - 全部使用真实角色/文本/`data-*` 选择器和 Playwright 自动等待/`expect` 断言，不写固定 `sleep`。UI 的 `confirm` / `alert` 由 `page.on("dialog")` 按场景声明接受或取消，并断言文本包含数量/目标/冻结/覆盖提示；未声明 dialog 判失败。
-  - 收集 `console`、`pageerror`、`requestfailed`；除显式预期的 409、确认框外出现错误判失败。预期 409 场景：脚本直接修改 scratch 的 `labels.tsv`，触发一次动作，断言 UI 提示外部修改，然后点击刷新重载，再成功执行一次。
-  - 每个操作同时断言 UI 与磁盘真实状态：`labels.tsv`、`actions.jsonl`、文件桶位置、collect 副本与 `meta/collect-undo/<batch>`、job JSON/report 路径；不能只看 toast 或 DOM。
-  - 关键状态截图保存 `.omo/evidence/t12-live-<scenario>.png`；失败时另存完整 HTML、截图、trace 到失败目录。
-- **场景清单与数据准备**：
+  - 首次访问 token URL 允许 303 到 `/`，后续同 context 使用 cookie；服务端 stdout/stderr 写 scratch，报告前把 token/cookie 替换为 `REDACTED`。每场景独立 browser context 避免 cookie/localStorage 串场景；验证 session cookie 为 `HttpOnly`、`SameSite=Strict`。
+  - Chromium 默认 headless + 默认 sandbox；WSL 内核导致默认启动失败时先记录原始错误，再尝试 `args=["--no-sandbox"]` 并在报告注明原因，不静默降级。`context.route` abort 所有非 `127.0.0.1` / `localhost` 请求并记录，出现外部请求判失败。
+  - 每场景开启 Playwright tracing，通过时丢弃，失败时保存 `/tmp/opencode/t12-live-failures/<scenario>/trace.zip`；动作默认 5 秒、场景 60 秒超时。退出时关闭 browser/context/server 并清理临时进程。
+- **交互与断言**：
+  - 只使用真实角色/文本/`data-*` 选择器和 Playwright 自动等待/`expect`，不写固定 `sleep`。`confirm` / `alert` 由 `page.on("dialog")` 按场景声明接受或取消，并断言文本包含数量/目标/冻结/覆盖提示；未声明 dialog 判失败。
+  - 收集 `console`、`pageerror`、`requestfailed`；除显式预期的 409、确认框外出现错误判失败。预期 409 场景由脚本直接改 scratch `labels.tsv`，触发动作断言 UI 提示，再点刷新重载后重试成功。
+  - 每步同时断言 UI 与磁盘真实状态：`labels.tsv`、`actions.jsonl`、文件桶位置、collect 副本与 `meta/collect-undo/<batch>`、job JSON/report 路径；不能只看 toast 或 DOM。关键状态截图保存 `.omo/evidence/t12-live-<scenario>.png`；失败另存完整 HTML、截图、trace。
+- **场景清单**：
   1. 启动认证：token 303 换 cookie、刷新保持会话、cookie 属性、CSP 无违规、无外部请求。
   2. 筛选、搜索、分页、排序。
-  3. 单张 G/B/U、备注保存、焦点与键盘 G/B/U/Z；导出 labels.tsv 下载文件并校验表头/行数。
+  3. 单张 G/B/U、备注保存、焦点与键盘 G/B/U/Z；导出 `labels.tsv` 下载并校验表头/行数。
   4. 批量选择、Shift 连选、全选当前筛选、清空、反选、批量标注、备注冲突与覆盖确认。
   5. 模式切换与移动：仅标注 / 标注并移动 / 仅移动，review→reject、keep→reject，整批 undo；annotation 只读移动禁用与后端拒绝。
   6. collect：预览、确认复制、`pool-<batch>` 行与文件、批次撤销与 quarantine；report 路径选择与手动回填。
   7. 冲突：缺失/未知/sha/重复/目录不一致的解决与忽略、show ignored、外部改表 409 后刷新重试。
-  8. scan job：目录/输出/配置选择、启动、进度、完成、“用此报告预览采集”、刷新恢复、取消、非空 out 覆盖确认。夹具扫描集先用真实 `sieve scan` 实测单张耗时，选取 N 使完整扫描至少 5 秒；取消前等状态进入 running，失败/超时保留现场，不把已完成任务写成 cancelled。
-  9. 路径选择弹窗：允许根、面包屑、上一级、路径前往、隐藏开关、扩展名过滤、新建子目录名、越界报错、打开时逐级回退、localStorage 记住目录恢复。
-- **证据与收尾**：
-  - `.omo/evidence/t12-live-report.md` 由结果 JSON 生成，包含环境（WSL、Playwright/Chromium 版本、`PLAYWRIGHT_BROWSERS_PATH`、浏览器目录大小）、场景表（预期/实际/耗时/截图/console 错误）、pass/fail、脱敏服务端日志摘要和失败现场路径。
-  - 验收通过后把计划第 7 项标为完成；产品缺陷先单独修复并跑默认 + ml 测试，再重跑浏览器场景。默认 `pytest` 仍不导入 Playwright、不依赖浏览器与外网；临时夹具和进程退出时清理。
+  8. scan job：目录/输出/配置选择、启动、进度、完成、“用此报告预览采集”、刷新恢复、取消、非空 out 覆盖确认。夹具扫描集先用真实 `sieve scan` 实测单张耗时，选 N 使完整扫描至少 5 秒；取消前等状态进入 running；不把已完成任务写成 cancelled。
+  9. 路径选择弹窗：允许根、面包屑、上一级、路径前往、隐藏开关、扩展名过滤、新建子目录名、越界报错、打开逐级回退、localStorage 记住目录恢复。
+- **验收门槛**：
+  - **G1 工具**：`PLAYWRIGHT_BROWSERS_PATH` 指向共享目录且可写；Playwright/Chromium 能启动；项目依赖文件无改动；第二次启动无重复下载。
+  - **G2 隔离**：默认 `pytest` 仍为 127 默认 + 8 ml，不导入 Playwright；浏览器脚本不被 pytest 收集；零外部请求；除声明项外零 console/pageerror。
+  - **G3 场景**：第 1 到 9 项全部 pass；关键截图存在；结果 JSON 与生成的 Markdown 一致；截图仅含合成夹具。
+  - **G4 状态**：所有磁盘断言通过；失败场景有现场与 trace；进程与临时 scratch 清理完成；报告与日志无 token/cookie。
+  - **G5 复用**：报告记录共享目录版本、大小与第二次复用验证结果；其他项目按同一 `PLAYWRIGHT_BROWSERS_PATH` 可直接启动浏览器。
+- **失败处理与收尾**：
+  - 产品缺陷：用 harness 复现后先补自动化测试并修代码，跑默认 + ml 测试，再重跑目标场景与全套。时序问题：实测并调整夹具规模或等待条件，不放宽断言、不伪造 pass。环境问题：明确记录失败/跳过原因，不把第 7 项标完成。
+  - 更新 `.omo/evidence/t12-live-report.md`（由结果 JSON 生成）与计划第 7 项状态；`.omo/tools` 脚本可复跑说明写入报告或 `.omo/tools/README.md`。提交拆分：可选 harness 与结果 JSON、截图与报告、计划/文档更新。
+  - 临时夹具与 server 进程退出时清理；`sieve.toml` 用户未提交改动不触碰。
 
 ### 8. 路径选择弹窗（UI 文件/目录浏览，T12 后续增强，2026-12-26 已实现）
 
