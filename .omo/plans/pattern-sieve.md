@@ -485,6 +485,56 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   - 文档更新 README、AGENTS、`annotation/README.md`；不把真实语料或标注文件放进单元测试；不引入外部 CDN、云端鉴权、远程 SD 调用或文件删除。
 - 不做：不做云端 / 多用户鉴权（仅本机一次性 token）、不做桌面客户端、不自动改用户词表、不自动调用远程 SD 生成、不在 `annotation/` 移动已有基准图、不覆盖已有图片。
 
+## T12 剩余增强（已登记，待实现，约 1 到 1.5 天）
+
+### 1. 旧 `待筛选_<timestamp>` 桶接管导入
+
+- `sieve triage import --source-buckets DIR --workdir triage/ [--copy|--move] [--dry-run|--yes]`：读取 `reject/`、`review/`、可选 `mapping.tsv`；把文件放入 `triage/{keep,review,reject}/`，默认 copy、默认 dry-run，`--yes` 执行。
+- 映射来源：`mapping.tsv` 的 source/target/verdict/dimensions/codes/reasons 写入 `triage/import-log.jsonl`（不污染 `labels.tsv` 的 note）；`sieve_verdict` 保留，`label` 留空，`split=work-<name>`。
+- 去重/冲突：按 SHA-256 跳过已存在；同名不同 sha 用 `<stem>-<sha8>`；缺失/损坏文件跳过并列预览；重名冲突不覆盖；导入动作写 `actions.jsonl`（type=import）。
+- 多个旧桶按目录名 `待筛选_<timestamp>` 排序；`--latest` 只取最新一个。
+
+### 2. `triage export-validation` 生成新版本验证集
+
+- `sieve triage export-validation ROOT --name <version> [--splits baseline-161,pool] [--require-binary] [--copy-images] [--dry-run|--yes]`。
+- 输出新目录 `annotation/versions/<version>/`，包含 `labels.tsv`（保留原 split/source/location/sha256）、`README.md`（版本说明、纳入 split、样本数、good/bad/review、生成时间、源 labels 版本哈希）；默认只引用 `annotation/images/` 并校验每个文件存在且 sha256 匹配，`--copy-images` 才复制成独立冻结版本。
+- 安全检查：版本已存在则拒绝覆盖；`--require-binary` 排除 review / 空白标签；缺文件或 sha 不符直接失败并列出；不修改 `baseline-161` 的 labels/images。
+- T10/T11 接受 `--labels annotation/versions/<version>/labels.tsv` 作为新验证集版本；旧 `annotation/labels.tsv` 保持 baseline。
+
+### 3. UI 批量多选
+
+- 每张卡片加 checkbox；支持本页全选、Shift 连选、跨分页保留已选（`Set<filename>`）；固定操作条显示“已选 N 张”及 `G good / U review / B bad`、`→ keep / → review / → reject`、清空选择。
+- `POST /api/action` 已支持 `filenames` 数组，批量仍是一笔 `batch_id` 事务和整批 undo；>10 张或任何移动类操作先弹确认，列出数量、目标与冻结状态；annotation 冻结时移动按钮禁用且后端 403。
+- 筛选/搜索/翻页不清空已选；执行后清空选择并刷新；快捷键 `G/B/U` 有批量选择时作用于选中集，否则作用于当前焦点/首张；`Z` 仍撤销最近一批。
+
+### 4. 冲突解决动作
+
+- `GET /api/conflicts` 返回带 `id`、`type`、`filename`、`detail` 的结构；`POST /api/conflicts/resolve` `{conflict_id, resolution, confirm:true}`，所有解决动作写 `actions.jsonl`（type=conflict_resolve），先校验 revision，不静默修复。
+- 按类型的解决动作：
+  - `missing_file`：`remove_label_to_backup`（先备份 labels，再把行移入 `meta/orphan-rows.tsv`）、`ignore`。
+  - `unknown_file`：`add_blank_label`（split=pool 或 work-<name>，sha256 计算）、`ignore`。
+  - `sha_changed`：`accept_new_sha`（保留 label，更新 sha256）、`ignore`。
+  - `label_dir_mismatch`：`trust_dir`（label 按 bucket 映射）、`trust_label`（移动文件到 label 对应 bucket）、`ignore`。
+  - `orphan_action`：`mark_failed` / `mark_committed`（仅在文件状态一致时允许）/ `ignore`。
+  - `duplicate_filename`：`keep_first`（备份重复行到 meta）或 `ignore`；`external_edit` 只通过重载/409 处理，不落冲突列表。
+- `ignore` 写入 `annotation/meta/ignored-conflicts.json`（带 type+filename+sha+reason），默认过滤；`--show-ignored` / UI 开关显示。UI 冲突卡片提供对应按钮；CLI `triage conflicts --resolve <id> <action>`。
+- 每个解决动作仍遵守冻结规则：annotation 不移动图片（`trust_label` 在冻结目录禁用，改为忽略或只改标签）。
+
+### 5. UI 内触发扫描任务
+
+- 轻量 job 管理：`POST /api/jobs/scan` `{root, out?, config?}` 后台线程运行现有 `run_pipeline`/`write_report`，带进度回调；`GET /api/jobs/<id>` 返回 `status(queued|running|done|failed|cancelled), done/total, current, out_dir, report_path, error`；`POST /api/jobs/<id>/cancel` 在下一张前停止。
+- 安全：目录必须在 `serve` 启动参数 `--allow-root`（可多次）或默认允许的根下；`-o` 不能位于被扫描根内；job id 不可猜测（uuid）；同一时间最多 1 个扫描任务，后续排队；任务状态持久化到 `annotation/meta/jobs/<id>.json`，服务重启后仍可查看结果。
+- UI “候选采集”页增加目录/输出/配置选择、启动按钮、进度条、完成后“用此报告预览采集”按钮；错误显示中文与等价退出码。T12 只做 scan 的最小参数（目录/输出/可选 `sieve.toml`）；完整 scan 选项与任务历史归 T13。
+
+### 6. WAL / 并发 / 崩溃测试补强
+
+- 模拟 intent 后崩溃：文件已移动但无 committed → `reconcile_actions` 补 committed；文件未动 → 补 failed；部分移动 → `orphan_action` 冲突；每条 action 只处理一次。
+- 失败回滚：collect 中途失败清理 `.part` 并记录 `.failed` 隔离；HTTP 请求体过大/非法 JSON/外部改表 409/双请求乐观并发/缩略图缓存并发/ISO 编码与损坏图等边界测试。
+
+### 7. `control-ui` 实测
+
+- 启动临时 annotation 副本或测试工作区，用 `control-ui` 技能在真实浏览器走：筛选、单张标注、备注、批量 G/B/U、review→reject 移动、整批 undo、collect 预览/确认/撤销、冲突页/解决动作、扫描任务进度、只读拒绝；截图存 `.omo/evidence/t12-live-*.png`。默认 pytest 仍不依赖浏览器与外网。
+
 ## T13：CLI 全功能 UI 覆盖（已登记，待开始）
 
 - 目标：把现有与已规划的全部 CLI 功能搬进本地工作台 UI，做到“CLI 有的，UI 都能做”；CLI 与 UI 共享同一 service 层、参数 schema、默认值、状态文件与安全策略，不维护两套逻辑。T13 不新增 CLI 之外的功能。
