@@ -15,6 +15,14 @@ from .config import ConfigError, config_hash, load_config
 from .models import ModelError, fetch_models, model_status, verify_models
 from .mover import execute_moves, plan_moves, unique_batch_dir
 from .pipeline import run_pipeline
+from .prompt_analysis import (
+    PromptAnalysisError,
+    build_prompt_report,
+    compare_reports,
+    write_compare_outputs,
+    write_prompt_report_outputs,
+)
+from .prompt_variants import generate_variants
 from .report import summary_counts, write_report
 from .triage import (
     TriageError,
@@ -377,6 +385,76 @@ def collect_command(
             typer.echo(f"批次 {result['batch']}：复制 {len(result.get('copied', []))} 张，revision {result.get('revision', '')}")
         else:
             typer.echo(f"完成：{result}")
+
+
+@app.command("prompt-report")
+def prompt_report_command(
+    reports: list[Path] = typer.Argument(..., help="一个或多个 report.json 路径。"),
+    labels: Path = typer.Option(Path("annotation/labels.tsv"), "--labels", help="标签 TSV 路径。"),
+    out: Path = typer.Option(Path("sieve-prompt-out"), "-o", "--out", help="输出目录。"),
+    min_support: int = typer.Option(5, "--min-support", min=1, help="support 阈值。"),
+    splits: Optional[str] = typer.Option(None, "--splits", help="逗号分隔的 split 过滤。"),
+) -> None:
+    try:
+        result = build_prompt_report(reports, labels, min_support=min_support, splits=splits)
+        paths = write_prompt_report_outputs(result, out)
+    except (PromptAnalysisError, TriageError) as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(exc.status if 0 < getattr(exc, "status", 2) < 125 else 2)
+    summary = result["summary"]
+    baseline = result["baseline"]
+    typer.echo(
+        f"标签 {summary['labels_total']}，joined {summary['joined']}，二分类 good {baseline['good']} / bad {baseline['bad']}，"
+        f"no_prompt {summary['no_prompt']}，sha_mismatch {summary['sha_mismatch']}，ambig {summary['ambiguous']}"
+    )
+    typer.echo(f"报告：{paths['json']}  {paths['tsv']}  {paths['md']}")
+
+
+@app.command("prompt-variants")
+def prompt_variants_command(
+    prompt_report: Path = typer.Option(..., "--prompt-report", help="prompt-report.json 路径。"),
+    out: Path = typer.Option(Path("sieve-variants-out"), "-o", "--out", help="输出目录。"),
+    base_prompt: Optional[str] = typer.Option(None, "--base-prompt", help="单条 base prompt。"),
+    base_file: Optional[Path] = typer.Option(None, "--base-file", help="每行一条 base prompt 文件。"),
+    max_base: int = typer.Option(3, "--max-base", min=1, help="默认从报告中取前几个 good prompt。"),
+    overwrite: bool = typer.Option(False, "--overwrite", help="允许覆盖已生成文件。"),
+) -> None:
+    try:
+        result = generate_variants(
+            prompt_report,
+            out,
+            base_prompt=base_prompt,
+            base_file=base_file,
+            max_base=max_base,
+            overwrite=overwrite,
+        )
+    except (PromptAnalysisError, TriageError) as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(exc.status if 0 < getattr(exc, "status", 2) < 125 else 2)
+    typer.echo(
+        f"变体生成：{result['written']} 写入，{result['skipped']} 跳过，base {result['bases']}；"
+        f"manifest：{result['manifest']}"
+    )
+
+
+@app.command("compare")
+def compare_command(
+    before: Path = typer.Argument(..., help="before report.json。"),
+    after: Path = typer.Argument(..., help="after report.json。"),
+    before_labels: Optional[Path] = typer.Option(None, "--before-labels", help="before 标签 TSV。"),
+    after_labels: Optional[Path] = typer.Option(None, "--after-labels", help="after 标签 TSV。"),
+    out: Path = typer.Option(Path("sieve-compare-out"), "-o", "--out", help="输出目录。"),
+) -> None:
+    try:
+        result = compare_reports(before, after, before_labels=before_labels, after_labels=after_labels)
+        paths = write_compare_outputs(result, out)
+    except (PromptAnalysisError, TriageError) as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(exc.status if 0 < getattr(exc, "status", 2) < 125 else 2)
+    typer.echo(
+        f"对比：before {result['reports']['before']['total']} 张，after {result['reports']['after']['total']} 张；"
+        f"报告：{paths['json']}  {paths['tsv']}  {paths['md']}"
+    )
 
 
 @triage_app.command("serve")
