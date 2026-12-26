@@ -743,3 +743,33 @@ def test_report_index_cache_invalidates_on_report_change(tmp_path: Path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_conflicts_show_ignored_query_parsing(tmp_path: Path):
+    root, store = make_annotation(tmp_path, [("a.png", "good", "")])
+    fx.save_png(fx.gradient(size=(64, 64)), root / "images" / "extra.png")
+    server = _server(tmp_path, root)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, raw, _ = _req(server, "GET", "/api/conflicts")
+        conflicts = json.loads(raw)["conflicts"]
+        unknown = next(item for item in conflicts if item["type"] == "unknown_file")
+        revision = store.load_labels().revision
+        status, raw, _ = _req(
+            server,
+            "POST",
+            "/api/conflicts/resolve",
+            {"conflict_id": unknown["id"], "resolution": "ignore", "revision": revision, "confirm": True},
+        )
+        assert status == 200
+        status, raw, _ = _req(server, "GET", "/api/conflicts?show_ignored=0")
+        assert status == 200
+        assert all(item["type"] != "unknown_file" for item in json.loads(raw)["conflicts"])
+        status, raw, _ = _req(server, "GET", "/api/conflicts?show_ignored=1")
+        shown = [item for item in json.loads(raw)["conflicts"] if item["type"] == "unknown_file"]
+        assert len(shown) == 1 and shown[0]["ignored"] is True
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
