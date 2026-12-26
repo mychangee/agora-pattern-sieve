@@ -655,7 +655,8 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                 self._send(200, data, "image/jpeg")
                 return
             if path == "/api/conflicts":
-                show_ignored = bool(query.get("show_ignored"))
+                raw_show = (query.get("show_ignored") or ["0"])[0].strip().lower()
+                show_ignored = raw_show in ("1", "true", "yes")
                 self._json(200, {"ok": True, "conflicts": self.server.store.conflicts(show_ignored=show_ignored)})
                 return
             if path == "/api/labels/export":
@@ -1180,9 +1181,11 @@ async function doLabel(filename, label, note) {
 }
 async function doNote(filename, note) {
   const item = ITEMS.find((x) => x.filename === filename);
-  await api("/api/action", {method: "POST", body: JSON.stringify({
+  const data = await api("/api/action", {method: "POST", body: JSON.stringify({
     action: "note", filenames: [filename], note, overwrite_notes: true, revision: REVISION
   })});
+  const revision = data && data.result && data.result.result && data.result.result.revision;
+  if (revision) REVISION = revision;
   if (item) item.note = note;
   toast("备注已保存");
 }
@@ -1327,7 +1330,10 @@ document.addEventListener("click", async (e) => {
   const card = t.closest(".card");
   if (card) {
     const filename = card.dataset.filename;
-    if (t instanceof HTMLInputElement && t.classList.contains("select")) return;
+    if (t instanceof HTMLInputElement && t.classList.contains("select")) {
+      toggleSelect(card, t.checked, e.shiftKey);
+      return;
+    }
     if (t.dataset.act) {
       try { await doLabel(filename, t.dataset.act); toast("已更新 " + filename); } catch (err) { alert(errText(err)); }
     } else if (t.dataset.move) {
@@ -1347,11 +1353,6 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("change", async (e) => {
   const t = e.target;
   if (!(t instanceof HTMLElement)) return;
-  if (t instanceof HTMLInputElement && t.classList.contains("select")) {
-    const card = t.closest(".card");
-    if (card) toggleSelect(card, t.checked, e.shiftKey);
-    return;
-  }
   if (t.classList && t.classList.contains("note")) {
     const card = t.closest(".card");
     if (!card) return;
@@ -1363,7 +1364,7 @@ document.addEventListener("keydown", async (e) => {
   const key = e.key.toLowerCase();
   if (!["g", "b", "u", "z"].includes(key)) return;
   if (key === "z") {
-    try { await api("/api/undo", {method: "POST", body: JSON.stringify({})}); await loadItems(); toast("已撤销"); } catch (err) { alert(errText(err)); }
+    await undoAction();
     return;
   }
   const map = {g: "good", b: "bad", u: "review"};
@@ -1476,7 +1477,15 @@ $("filter").innerHTML = `<option value="all">全部</option><option value="unlab
 $("reload").onclick = () => loadItems();
 $("filter").onchange = () => { PAGE = 1; loadItems(); };
 $("query").onkeydown = (e) => { if (e.key === "Enter") { PAGE = 1; loadItems(); } };
-$("undo").onclick = async () => { try { await api("/api/undo", {method: "POST", body: JSON.stringify({})}); await loadItems(); toast("已撤销"); } catch (err) { alert(errText(err)); } };
+async function undoAction() {
+  try {
+    await api("/api/undo", {method: "POST", body: JSON.stringify({})});
+    await loadItems();
+    if ($("panel-conflicts").classList.contains("active")) await loadConflicts();
+    toast("已撤销");
+  } catch (err) { alert(errText(err)); }
+}
+$("undo").onclick = undoAction;
 $("select-filtered").onclick = selectFiltered;
 $("clear-selection").onclick = () => { SELECTED.clear(); renderSelection(); };
 $("invert-page").onclick = () => {
@@ -1654,6 +1663,8 @@ async function openPicker(field) {
   $("picker-hidden").checked = false;
   $("picker-new-name").value = "";
   $("picker-jump").value = "";
+  $("picker-list").innerHTML = "";
+  $("picker-path").textContent = "";
   pickerShowError(null);
   $("picker-dialog").showModal();
   const remembered = localStorage.getItem("sievePicker:" + field) || "";
