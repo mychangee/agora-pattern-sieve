@@ -18,20 +18,12 @@ from typing import Any, Iterable
 
 from PIL import Image
 
+from .labels import LABEL_COLUMNS, VALID_LABELS, LabelError, LabelTable, read_labels
+from .labels import decode_text as _shared_decode_text
+from .labels import normalize_label as _shared_normalize_label
 from .scanner import file_sha256
 
 SCHEMA_VERSION = 1
-LABEL_COLUMNS = [
-    "filename",
-    "label",
-    "note",
-    "source",
-    "location",
-    "split",
-    "sieve_verdict",
-    "sha256",
-]
-VALID_LABELS = {"", "good", "bad", "review"}
 BUCKETS = ("keep", "review", "reject")
 BUCKET_LABEL = {"keep": "good", "review": "review", "reject": "bad"}
 LABEL_BUCKET = {"good": "keep", "review": "review", "bad": "reject"}
@@ -82,23 +74,17 @@ def _now() -> str:
 
 
 def normalize_label(value: str | None) -> str:
-    raw = (value or "").strip().lower()
-    if raw in ("reviwe", "review"):
-        return "review"
-    if raw in ("good", "bad"):
-        return raw
-    if raw == "":
-        return ""
-    raise TriageError(f"未知标签：{value!r}", code="invalid_label")
+    try:
+        return _shared_normalize_label(value)
+    except LabelError as exc:
+        raise TriageError(f"未知标签：{value!r}", code="invalid_label") from exc
 
 
 def _decode_text(raw: bytes) -> tuple[str, str]:
-    for encoding in ("utf-8-sig", "utf-8", "gb18030"):
-        try:
-            return raw.decode(encoding), encoding
-        except UnicodeDecodeError:
-            continue
-    raise TriageError("标签文件编码无法识别（支持 UTF-8 / UTF-8 BOM / GB18030）")
+    try:
+        return _shared_decode_text(raw)
+    except LabelError as exc:
+        raise TriageError(str(exc), code=exc.code) from exc
 
 
 def _revision(path: Path) -> str:
@@ -187,14 +173,6 @@ def _dhash(path: Path) -> int | None:
             bits |= (1 if pixels[y * 9 + x] > pixels[y * 9 + x + 1] else 0) << k
             k += 1
     return bits
-
-
-@dataclass
-class LabelTable:
-    columns: list[str]
-    rows: list[dict[str, str]]
-    revision: str
-    encoding: str
 
 
 def _locked_method(fn):
@@ -342,20 +320,10 @@ class TriageStore:
         path = Path(labels_path) if labels_path else self.labels_path
         if not path.is_file():
             return LabelTable(columns=list(LABEL_COLUMNS), rows=[], revision="", encoding="utf-8")
-        text, encoding = _decode_text(path.read_bytes())
-        reader = csv.DictReader(io.StringIO(text), delimiter="\t")
-        columns = list(reader.fieldnames or LABEL_COLUMNS)
-        rows: list[dict[str, str]] = []
-        for raw in reader:
-            row = {column: (raw.get(column) or "").strip() for column in columns}
-            if not row.get("filename") or "Zone.Identifier" in row["filename"]:
-                continue
-            if "label" in row:
-                row["label"] = normalize_label(row.get("label"))
-            for standard in LABEL_COLUMNS:
-                row.setdefault(standard, "")
-            rows.append(row)
-        return LabelTable(columns=columns, rows=rows, revision=_revision(path), encoding=encoding)
+        try:
+            return read_labels(path)
+        except LabelError as exc:
+            raise TriageError(str(exc), code=exc.code) from exc
 
     def _serialize_labels(self, columns: list[str], rows: list[dict[str, str]]) -> bytes:
         ordered = list(columns)
