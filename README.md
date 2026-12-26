@@ -83,6 +83,25 @@ sieve scan /path/to/images -o /path/to/out --config sieve.toml
 | `duplicates` 重复 | 精确重复与近重复簇 | SHA-256 精确分组；8×8 dHash ≤ 10 只生成候选，再要求平均 RGB 差 ≤ 10 且 32×32 标准化亮度 MAE ≤ 0.15 才成簇 → warn；只报告不删 |
 | `semantic` 语义 / 美学 / OCR（可选，默认关） | CLIP 图文相似度、LAION 美学分、实验性 OCR | 总开关 `enabled=false`；开启后 `clip_enabled=true`、`aesthetic_enabled=true`、`ocr_enabled=true`；clip / ocr flag 默认 `info`；美学已启用判定：< 3.5 直接 reject，3.5 到 4.5 review；模型 `clip_vit_b32_quantized` + `aesthetic_laion_vit_b_32` + RapidOCR。CLIP 相似度 AUC 0.554 只作诊断；美学 AUC 0.906；OCR 仅实验性 |
 
+### 可选 `semantic` 维度：CLIP、美学分、OCR 的分工
+
+只有 `semantic.enabled = true` 时才会加载模型并运行。三个子项职责不同：
+
+| 子项 | 负责什么 | 输出与 flag | 当前默认阈值 | 是否影响 verdict |
+| --- | --- | --- | --- | --- |
+| CLIP 图文相似度 | 判断图片与提示词像不像 | `clip_similarity`；低于阈值输出 `clip_similarity_low`（默认 `info`） | `clip_threshold = 0.22`，文本模式 `full` | 否，`clip_affects_verdict = false` |
+| 美学分 | 判断图片好不好看 / 是否可用，独立于提示词 | `aesthetic_score`；`< 3.5` 输出 `aesthetic_too_low`（`fail` → reject）；`3.5` 到 `4.5` 输出 `aesthetic_low`（`warn` → review） | `aesthetic_fail_threshold = 3.5`、`aesthetic_threshold = 4.5` | **是**，`aesthetic_affects_verdict = true` |
+| OCR（实验性） | 检测图里任何文字类元素：水印、签名、乱码、logo 字母、装饰字符误读 | `ocr_text_count`；命中输出 `ocr_text_detected`（默认 `info`）并附文本片段与置信度 | `ocr_min_confidence = 0.7`、`ocr_min_text_box_area_ratio = 0.01`、`ocr_min_chars = 2` | 否，`ocr_affects_verdict = false` |
+
+运行顺序：CLIP 图像编码器产出图片 embedding；同一 embedding 用于算图文相似度和喂给 LAION 美学线性头；OCR 独立对原图做文字检测。
+
+注意：
+
+- CLIP 相似度在当前 161 张验证集上 AUC 仅 0.554，只作诊断，不适合当质量判据。
+- 美学分标定 AUC 0.906；默认模型组合 `clip_vit_b32_quantized` + `aesthetic_laion_vit_b_32`，B/16 CLIP 与 B/32 美学头 family 不匹配会报错。
+- OCR 不区分水印 / 签名 / 装饰误读，实验阶段只输出 `info`，不改 verdict。
+- 模型校准数据与 OCR 实验见 `.omo/evidence/t10-semantic-eval.md`、`.omo/evidence/ocr-experiment.md`。
+
 ### 元数据说明
 
 - PNG 文本块里的 `sha256` 是 `image-creator` 写入文本块**之前**的内存 PNG 字节哈希，不是文件字节哈希。它只用于核对文件名 `<style>_<seed>_<sha8>.png`、seed、style 的一致性；文件实际 SHA-256 由 `sieve` 自己计算并用于 `apply` 前校验。
