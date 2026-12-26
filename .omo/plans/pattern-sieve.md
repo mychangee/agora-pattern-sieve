@@ -10,7 +10,7 @@
 
 **Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1.5 天；T13 CLI 全功能 UI 覆盖另计约 1 到 1.5 天，需 T10/T11/T12 完成后开始）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4、T10 与 T12（含剩余增强）已完成并验证，135 个 pytest 通过（127 默认 + 8 ml）；T12 第 7 项真实浏览器验收尚未执行，已改为 WSL 内共享 Playwright + headless Chromium 方案（见 T12 第 7 项）；T11（提示词闭环优化）、T13（CLI 全功能 UI 覆盖）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4、T10 与 T12（含剩余增强）已完成并验证，136 个 pytest 通过（128 默认 + 8 ml）；T12 第 7 项真实浏览器验收已完成：WSL 内共享 Playwright 1.66.1 + Chromium headless，10/10 场景通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-*.png`；T11（提示词闭环优化）、T13（CLI 全功能 UI 覆盖）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -485,7 +485,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   - 文档更新 README、AGENTS、`annotation/README.md`；不把真实语料或标注文件放进单元测试；不引入外部 CDN、云端鉴权、远程 SD 调用或文件删除。
 - 不做：不做云端 / 多用户鉴权（仅本机一次性 token）、不做桌面客户端、不自动改用户词表、不自动调用远程 SD 生成、不在 `annotation/` 移动已有基准图、不覆盖已有图片。
 
-## T12 剩余增强（2026-12-26 已实现；第 7 项真实浏览器验收方案已定，待执行）
+## T12 剩余增强（2026-12-26 已实现；第 7 项真实浏览器验收已完成）
 
 > 实现记录：第 0、1、2、3、4、5、6 项已落地并有自动化测试；第 7 项 Node 脚本语法检查通过，真实浏览器因本机缺少浏览器与 Playwright/Selenium 跳过，证据见 `.omo/evidence/t12-live-report.md`。
 
@@ -574,7 +574,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - 用临时工作区加固定小夹具（合成图片、小 report、预置缺失/未知/sha 变化/目录不一致冲突），启动 `sieve triage serve`，用 `control-ui` 在真实浏览器走：筛选/搜索/分页、单张 G/B/U、备注、批量选择与 Shift 连选、全选当前筛选、批量标注、review→reject 与 keep→reject 移动、整批 undo、collect 预览/确认/撤销、冲突解决与忽略（含 409 重载提示）、scan job 启动/进度/取消/刷新恢复、只读移动拒绝、键盘 G/B/U/Z。
 - 每个场景保存截图 `.omo/evidence/t12-live-<scenario>.png`，并写 `.omo/evidence/t12-live-report.md`：场景、预期、实际、pass/fail、浏览器控制台报错、服务端日志摘要。本机缺浏览器或技能不可用时明确记录跳过原因，不伪造截图或结果。默认 pytest 仍不依赖浏览器与外网。
 
-**执行方案（2026-12-26 确定：WSL 内共享 Playwright + headless Chromium，约 0.5 到 0.75 天）**
+**执行方案与结果（2026-12-26 已完成：WSL 内共享 Playwright 1.66.1 + headless Chromium，10/10 场景通过）**
 
 **目标**：在 WSL 内完成 T12 第 7 项真实浏览器验收并留下可复跑工具与证据。**非目标**：视觉像素级对比、多浏览器兼容、性能基准、生产依赖、真实语料、外网请求。
 
@@ -608,6 +608,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   7. 冲突：缺失/未知/sha/重复/目录不一致的解决与忽略、show ignored、外部改表 409 后刷新重试。
   8. scan job：目录/输出/配置选择、启动、进度、完成、“用此报告预览采集”、刷新恢复、取消、非空 out 覆盖确认。夹具扫描集先用真实 `sieve scan` 实测单张耗时，选 N 使完整扫描至少 5 秒；取消前等状态进入 running；不把已完成任务写成 cancelled。
   9. 路径选择弹窗：允许根、面包屑、上一级、路径前往、隐藏开关、扩展名过滤、新建子目录名、越界报错、打开逐级回退、localStorage 记住目录恢复。
+- **执行结果（2026-12-26）**：`PLAYWRIGHT_BROWSERS_PATH=~/.local/share/playwright`，Playwright 1.66.1，Chromium `chromium-1260` + headless shell 已安装并验证第二次启动无下载；`python3 .omo/tools/t12_live_browser.py` 10 个场景全部通过（auth、filters、single、batch、moves、collect、conflicts、triage-mismatch、jobs、picker），截图 14 张；过程中发现并修复 5 个实际问题（Shift 连选事件、备注保存 revision、路径弹窗旧列表、冲突页撤销刷新、`show_ignored=0` 解析），详见 `.omo/tools/README.md` 与 `.omo/evidence/t12-live-report.md`。
 - **验收门槛**：
   - **G1 工具**：`PLAYWRIGHT_BROWSERS_PATH` 指向共享目录且可写；Playwright/Chromium 能启动；项目依赖文件无改动；第二次启动无重复下载。
   - **G2 隔离**：默认 `pytest` 仍为 127 默认 + 8 ml，不导入 Playwright；浏览器脚本不被 pytest 收集；零外部请求；除声明项外零 console/pageerror。

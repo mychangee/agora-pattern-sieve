@@ -255,7 +255,7 @@ sieve triage verify-validation annotation/versions/v2
 ## 测试
 
 ```bash
-python3 -m pytest            # 127 个默认测试，离线、不依赖模型
+python3 -m pytest            # 128 个默认测试，离线、不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fetch 模型）
 ```
 
@@ -265,5 +265,5 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fet
 
 - 实施计划与调研证据：`.omo/plans/pattern-sieve.md`、`.omo/evidence/`
 - 标注目录与说明：`annotation/README.md`、`annotation/labels.tsv`、`annotation/docs/`
-- 工作台与候选采集（T12，含剩余增强已实现；真实浏览器 control-ui 因本机无浏览器跳过，见 `.omo/evidence/t12-live-report.md`）、CLI 全功能 UI 覆盖（T13，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T12 / T13 章节
+- 工作台与候选采集（T12，含剩余增强与真实浏览器验收）、CLI 全功能 UI 覆盖（T13，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T12 / T13 章节；浏览器验收证据见 `.omo/evidence/t12-live-report.md`，复跑工具见 `.omo/tools/README.md`
 - 二期模型清单与待补验证样本：`.omo/evidence/pending-inputs.md`
