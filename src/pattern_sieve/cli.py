@@ -323,7 +323,7 @@ def models_verify_command(
 
 @app.command("collect")
 def collect_command(
-    report: Path = typer.Argument(..., help="report.json 路径。"),
+    report: Optional[Path] = typer.Argument(None, help="report.json 路径；--undo 时不需要。"),
     to: Path = typer.Option(..., "--to", help="annotation 目录。"),
     count: int = typer.Option(30, "--count", min=1),
     strategy: str = typer.Option("boundary", "--strategy", help="boundary | stratified | random"),
@@ -343,6 +343,9 @@ def collect_command(
                 raise typer.Exit(2)
             result = collect_undo(store, batch, yes=yes)
         else:
+            if report is None:
+                typer.echo("错误：缺少 report.json 路径", err=True)
+                raise typer.Exit(2)
             result = collect_commit(
                 store,
                 report,
