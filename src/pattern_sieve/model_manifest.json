@@ -1,0 +1,246 @@
+{
+  "manifest_version": 1,
+  "models": {
+    "clip_vit_b32_quantized": {
+      "kind": "clip",
+      "family": "clip-vit-base-patch32",
+      "source": "https://huggingface.co/Xenova/clip-vit-base-patch32",
+      "revision": "main",
+      "license": "MIT",
+      "embedding_dim": 512,
+      "image_size": 224,
+      "text_max_tokens": 77,
+      "preprocess": {
+        "mean": [
+          0.48145466,
+          0.4578275,
+          0.40821073
+        ],
+        "std": [
+          0.26862954,
+          0.26130258,
+          0.27577711
+        ]
+      },
+      "files": [
+        {
+          "role": "vision",
+          "filename": "clip_vit_b32_quantized_vision.onnx",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_quantized.onnx",
+          "sha256": "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299",
+          "size": 89117001,
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_quantized.onnx"
+        },
+        {
+          "role": "text",
+          "filename": "clip_vit_b32_quantized_text.onnx",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/text_model_quantized.onnx",
+          "sha256": "73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a",
+          "size": 64504507,
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch32/resolve/main/onnx/text_model_quantized.onnx"
+        },
+        {
+          "role": "tokenizer",
+          "filename": "clip_vit_b32_tokenizer.json",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/tokenizer.json",
+          "sha256": "f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd",
+          "size": 2224119,
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch32/resolve/main/tokenizer.json"
+        }
+      ],
+      "clip_family": "clip-vit-base-patch32"
+    },
+    "clip_vit_b16_quantized": {
+      "kind": "clip",
+      "family": "clip-vit-base-patch16",
+      "source": "https://huggingface.co/Xenova/clip-vit-base-patch16",
+      "revision": "main",
+      "license": "MIT",
+      "embedding_dim": 512,
+      "image_size": 224,
+      "text_max_tokens": 77,
+      "preprocess": {
+        "mean": [
+          0.48145466,
+          0.4578275,
+          0.40821073
+        ],
+        "std": [
+          0.26862954,
+          0.26130258,
+          0.27577711
+        ]
+      },
+      "files": [
+        {
+          "role": "vision",
+          "filename": "clip_vit_b16_quantized_vision.onnx",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch16/resolve/main/onnx/vision_model_quantized.onnx",
+          "sha256": "44eece4fe5fe4e0359a88268a327adf758633a1aade3917690b952bef1501f96",
+          "size": 87461602,
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch16/resolve/main/onnx/vision_model_quantized.onnx"
+        },
+        {
+          "role": "text",
+          "filename": "clip_vit_b16_quantized_text.onnx",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch16/resolve/main/onnx/text_model_quantized.onnx",
+          "sha256": "9106b51e6c663a56b99182ec617c2b3d53577b037e7e24a7717eb78048a0c97a",
+          "size": 64504507,
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch16/resolve/main/onnx/text_model_quantized.onnx"
+        },
+        {
+          "role": "tokenizer",
+          "filename": "clip_vit_b16_tokenizer.json",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch16/resolve/main/tokenizer.json",
+          "sha256": "72ed5c96db5729294468543e4bc75fce14ca63f58e37300290189ba1c1e52b85",
+          "size": 2224081,
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch16/resolve/main/tokenizer.json"
+        }
+      ],
+      "clip_family": "clip-vit-base-patch16"
+    },
+    "aesthetic_laion_vit_b_32": {
+      "kind": "aesthetic_linear",
+      "source": "https://github.com/LAION-AI/aesthetic-predictor",
+      "revision": "main",
+      "license": "MIT",
+      "embedding_dim": 512,
+      "files": [
+        {
+          "role": "weights",
+          "filename": "laion_aesthetic_vit_b_32_linear.pth",
+          "url": "https://raw.githubusercontent.com/LAION-AI/aesthetic-predictor/main/sa_0_4_vit_b_32_linear.pth",
+          "sha256": "c7b14cead230694acc7b9447974d3cad78003c72da032e402a303b6c2429e85f",
+          "size": 3047
+        }
+      ],
+      "clip_family": "clip-vit-base-patch32"
+    },
+    "ocr_rapidocr": {
+      "kind": "ocr_bundled",
+      "source": "rapidocr_onnxruntime package",
+      "license": "Apache-2.0",
+      "files": [
+        {
+          "role": "det",
+          "filename": "models/ch_PP-OCRv4_det_infer.onnx",
+          "package_path": true,
+          "sha256": "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9",
+          "size": 4745517
+        },
+        {
+          "role": "rec",
+          "filename": "models/ch_PP-OCRv4_rec_infer.onnx",
+          "package_path": true,
+          "sha256": "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b",
+          "size": 10857958
+        },
+        {
+          "role": "cls",
+          "filename": "models/ch_ppocr_mobile_v2.0_cls_infer.onnx",
+          "package_path": true,
+          "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+          "size": 585532
+        }
+      ]
+    },
+    "clip_vit_b32_fp32": {
+      "kind": "clip",
+      "family": "clip-vit-base-patch32",
+      "source": "https://huggingface.co/Xenova/clip-vit-base-patch32",
+      "revision": "main",
+      "license": "MIT",
+      "clip_family": "clip-vit-base-patch32",
+      "embedding_dim": 512,
+      "image_size": 224,
+      "text_max_tokens": 77,
+      "preprocess": {
+        "mean": [
+          0.48145466,
+          0.4578275,
+          0.40821073
+        ],
+        "std": [
+          0.26862954,
+          0.26130258,
+          0.27577711
+        ]
+      },
+      "files": [
+        {
+          "role": "vision",
+          "filename": "clip_vit_b32_vision.onnx",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model.onnx",
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model.onnx",
+          "sha256": "fd6e1402a588279d1723c7534d4bcba5bc0b14b47dfab0e46f8c47b8270d7d40",
+          "size": 351685709
+        },
+        {
+          "role": "text",
+          "filename": "clip_vit_b32_text.onnx",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/text_model.onnx",
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch32/resolve/main/onnx/text_model.onnx",
+          "sha256": "3f6571f5bad13a97c469c1622e1cfc4d9aef78b79fdbfcff804ca357bfada8cc",
+          "size": 254058553
+        },
+        {
+          "role": "tokenizer",
+          "filename": "clip_vit_b32_tokenizer.json",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/tokenizer.json",
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch32/resolve/main/tokenizer.json",
+          "sha256": "f7f3b7af117d467b58374797691a6438d3e6b9e9cef800dfd5dced7f697a90cd",
+          "size": 2224119
+        }
+      ]
+    },
+    "clip_vit_b16_fp32": {
+      "kind": "clip",
+      "family": "clip-vit-base-patch16",
+      "source": "https://huggingface.co/Xenova/clip-vit-base-patch16",
+      "revision": "main",
+      "license": "MIT",
+      "clip_family": "clip-vit-base-patch16",
+      "embedding_dim": 512,
+      "image_size": 224,
+      "text_max_tokens": 77,
+      "preprocess": {
+        "mean": [
+          0.48145466,
+          0.4578275,
+          0.40821073
+        ],
+        "std": [
+          0.26862954,
+          0.26130258,
+          0.27577711
+        ]
+      },
+      "files": [
+        {
+          "role": "vision",
+          "filename": "clip_vit_b16_vision.onnx",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch16/resolve/main/onnx/vision_model.onnx",
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch16/resolve/main/onnx/vision_model.onnx",
+          "sha256": "b5170b47c0ecc667c9af5b42ed460c341377706d1466d177798c65fe49ea1e6b",
+          "size": 345060583
+        },
+        {
+          "role": "text",
+          "filename": "clip_vit_b16_text.onnx",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch16/resolve/main/onnx/text_model.onnx",
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch16/resolve/main/onnx/text_model.onnx",
+          "sha256": "19f40c7988af119fc50dabfe8015da8595c0372000e2c1f1a6289e35930577aa",
+          "size": 254058553
+        },
+        {
+          "role": "tokenizer",
+          "filename": "clip_vit_b16_tokenizer.json",
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch16/resolve/main/tokenizer.json",
+          "mirror_url": "https://hf-mirror.com/Xenova/clip-vit-base-patch16/resolve/main/tokenizer.json",
+          "sha256": "72ed5c96db5729294468543e4bc75fce14ca63f58e37300290189ba1c1e52b85",
+          "size": 2224081
+        }
+      ]
+    }
+  }
+}

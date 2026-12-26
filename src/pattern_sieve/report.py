@@ -17,6 +17,7 @@ from PIL import Image
 from . import __version__
 from .config import config_hash
 from .model import ImageRecord
+from .models import manifest_hash
 
 SCHEMA_VERSION = 1
 SHEET_FULL_LIMIT = 2000
@@ -95,6 +96,7 @@ def build_report(records: list[ImageRecord], root: Path, config: dict[str, Any])
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "root": str(Path(root).resolve()),
         "config_hash": config_hash(config),
+        "model_manifest_hash": manifest_hash(),
         "config": config,
         "images": [record_to_dict(r) for r in ordered],
     }
@@ -239,6 +241,7 @@ select {{ font-size: 13px; padding: 3px 6px; }}
 .level {{ font-size: 10px; border-radius: 3px; padding: 0 4px; margin-right: 4px; color: white; }}
 .level.fail {{ background: #a32a1f; }}
 .level.warn {{ background: #b07a18; }}
+.level.info {{ background: #5c6b7a; }}
 </style>
 </head>
 <body>

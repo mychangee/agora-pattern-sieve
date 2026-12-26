@@ -11,11 +11,14 @@ from rich.table import Table
 
 from . import __version__
 from .config import ConfigError, config_hash, load_config
+from .models import ModelError, fetch_models, model_status, verify_models
 from .mover import execute_moves, plan_moves, unique_batch_dir
 from .pipeline import run_pipeline
 from .report import summary_counts, write_report
 
 app = typer.Typer(help="按多个维度筛选 SD1.5 生成的图片。", no_args_is_help=True)
+models_app = typer.Typer(help="下载、查看与校验可选 ML / OCR 模型。")
+app.add_typer(models_app, name="models")
 
 
 def _version_callback(value: bool) -> None:
@@ -68,7 +71,11 @@ def scan_command(
         typer.echo(f"错误：输出目录不能位于被扫描目录内部：{out}", err=True)
         raise typer.Exit(2)
 
-    records = run_pipeline(root, cfg)
+    try:
+        records = run_pipeline(root, cfg)
+    except ModelError as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(2)
     all_verdicts, dim_counts = summary_counts(records)
     report_records = [r for r in records if r.verdict != "keep"] if only_failed else records
     paths = write_report(Path(out), report_records, root, cfg)
@@ -157,6 +164,74 @@ def apply_command(
         typer.echo(f"没有需要搬运的文件（跳过 {len(skipped)} 张）。")
         return
     typer.echo(f"已搬运 {len(moves)} 张到 {batch_dir}，mapping：{mapping}")
+
+
+@models_app.command("list")
+def models_list_command(
+    only: Optional[str] = typer.Option(None, "--only", help="clip | ocr | 模型名 / 前缀"),
+    model_dir: Optional[Path] = typer.Option(None, "--model-dir", help="本地模型目录"),
+) -> None:
+    try:
+        rows = model_status(only=only, model_dir=str(model_dir) if model_dir else None)
+    except ModelError as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(2)
+    table = Table(title="模型状态")
+    table.add_column("模型")
+    table.add_column("角色")
+    table.add_column("状态")
+    table.add_column("大小")
+    table.add_column("路径")
+    for row in rows:
+        size = row.get("size") or 0
+        table.add_row(
+            str(row["model"]),
+            str(row.get("role") or ""),
+            str(row["status"]),
+            f"{size / 1_000_000:.1f}MB" if size else "",
+            str(row.get("path") or ""),
+        )
+    Console().print(table)
+
+
+@models_app.command("fetch")
+def models_fetch_command(
+    only: Optional[str] = typer.Option(None, "--only", help="clip | ocr | 模型名 / 前缀"),
+    mirror: Optional[str] = typer.Option(None, "--mirror", help="镜像基址，如 https://hf-mirror.com"),
+    model_dir: Optional[Path] = typer.Option(None, "--model-dir", help="从本地模型目录复制"),
+    force: bool = typer.Option(False, "--force", help="强制重新获取"),
+    quiet: bool = typer.Option(False, "--quiet", help="不打印下载进度"),
+) -> None:
+    try:
+        results = fetch_models(
+            only=only,
+            mirror=mirror,
+            model_dir=str(model_dir) if model_dir else None,
+            force=force,
+            quiet=quiet,
+        )
+    except ModelError as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(2)
+    for filename, status in results.items():
+        typer.echo(f"{filename}\t{status}")
+
+
+@models_app.command("verify")
+def models_verify_command(
+    only: Optional[str] = typer.Option(None, "--only", help="clip | ocr | 模型名 / 前缀"),
+    model_dir: Optional[Path] = typer.Option(None, "--model-dir", help="本地模型目录"),
+) -> None:
+    try:
+        errors = verify_models(only=only, model_dir=str(model_dir) if model_dir else None)
+    except ModelError as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(2)
+    if errors:
+        for error in errors:
+            typer.echo(f"校验失败：{error}", err=True)
+        raise typer.Exit(1)
+    typer.echo("所有模型校验通过。")
 
 
 def main() -> None:

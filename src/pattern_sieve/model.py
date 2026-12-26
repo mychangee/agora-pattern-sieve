@@ -6,7 +6,7 @@ from typing import Any, Literal, Protocol
 
 from PIL import Image
 
-Level = Literal["fail", "warn"]
+Level = Literal["fail", "warn", "info"]
 Verdict = Literal["keep", "review", "reject"]
 PromptSource = Literal["log", "png", "none"]
 
