@@ -8,9 +8,9 @@
 
 **What it will NOT do:** 不删除、不改写任何原图；不调用远程 SD 服务；首版不引入 torch / CLIP / OCR 模型；不做母题语义识别（向日葵、云朵等）；不改动 `image-creator` 或 `pic_purge`。本项目没有 git remote 与 PR 平台，交付单元用 todo 编号 T1 到 T9 代替 PR 编号。
 
-**Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 1 天）
+**Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 1 天；T11 提示词闭环优化另计约 1 天，不含人工生成批次）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-26）：T1 到 T9 与 F1 到 F4 已完成并验证，68 个 pytest 通过；T10（二期 ML）尚未开始。
+> 执行状态（2026-12-26）：T1 到 T9 与 F1 到 F4 已完成并验证，68 个 pytest 通过；T10（二期 ML）与 T11（提示词闭环优化）尚未开始。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -287,6 +287,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 | T8 | T3,T4,T5,T6,T7 | T9 | — |
 | T9 | T8 | F1 到 F4 | — |
 | T10 | T9、F1 到 F4 | — | — |
+| T11 | T9 | — | T10 |
 
 ### 共享写入与隔离
 - T3 到 T7 各自只写 `dimensions/<name>.py` 与 `tests/test_<name>.py`；不碰 `config.py`、`report.py`、`model.py`、`dimensions/__init__.py`。
@@ -365,6 +366,13 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   QA scenarios: `sieve models list` 空缓存 → 提示先 fetch；未装 `ml` extra 开启 `semantic` → exit 2 中文提示；缓存目录只读 → 明确错误；抽样 3 张跑 CLIP 分数方向正确；默认 `enabled=false` 时不加载模型。
   Commit: Y | feat(semantic): add optional CLIP, aesthetic and OCR dimension
 
+- [ ] 11. （Phase 1.5，待开始）提示词闭环优化：分析报告、变体生成与前后对比
+  What to do / Must NOT do: 新增 `prompt_analysis.py` 与 `sieve prompt-report`，读取一份或多份 `report.json` 与可选人工标注 TSV（`rel_path\tgood|bad\tnote`），按 `PromptFields` 字段 / 短语输出样本量、verdict 分布、各 flag 命中率、Wilson 区间、风险排序、冲突提示与改写建议，输出 Markdown / TSV / JSON；新增 `sieve prompt-variants`，从词表 / spec 生成 baseline / 缩短正向 / 否定词移入负向 / 高表现字段等实验提示词文件，格式为 `正向 || 反向`，并写出建议的 `image-creator --prompt-file ... --log ...` 命令但不执行；新增 `sieve compare`（或 `prompt-report --baseline`）对比两份 report 的 verdict 分布与 flag 变化。Must NOT 自动调用远程 SD 服务或本地生成图片；Must NOT 修改 `image-creator`；Must NOT 把真实语料或人工标注放进单元测试；Must NOT 依据单次统计自动删改用户词表，只输出候选文件。
+  Parallelization: Phase 1.5，可在 T9 之后与 T10 并行 | Blocked by: T9 | Blocks: —
+  Acceptance criteria: `python3 -m pytest` 新增分析 / 变体 / 对比测试全过且默认不联网；对当前 97 张 report 生成 `prompt-report.{md,tsv,json}`，字段 / 短语统计含样本量与区间，样本量 < 5 的短语标“样本不足”；`prompt-variants` 生成的提示词文件符合 `正向 || 反向` 格式；`compare` 对两份 report 给出 verdict 与 flag 比率变化；代码中无远程调用。
+  QA scenarios: 只有 good / 只有 bad / 空标注 / 含 U+2011 连字符的提示词；短样本短语标注样本不足；基线 vs 模拟变体报告对比正确；变体文件含 `||` 回退规则；同样输入重复生成内容一致。
+  Commit: Y | feat(prompts): add prompt analysis, variant generation and batch comparison
+
 ## 阈值校准与人工复核门
 
 - 阈值口味已确认：宽容。客观项 fail，主观 / 内容相关项 warn。
@@ -384,9 +392,20 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - **规则**：图文相似度低 → warn；美学分低 → warn（默认宽容，不直接 reject）；OCR 检出文字 → warn。每条 flag 带 evidence（相似度、分数、OCR 文本片段），阈值写入 `calibration.md`。
 - **验收**：`python3 -m pytest` 仍不依赖网络与模型；缺依赖 / 缺模型报中文错误 exit 2；`pytest -m ml` 在模型已缓存时跑真实推理；对 97 张产出相似度与美学分，`sd-portrait_172946423827`（`clouds, off-white base`）与 `sd-portrait_165507825670`（`rainbow, warm rust`）的图文相似度应低于匹配样本，记录数值；若语料中有文字则 OCR 能报出。
 
+## Phase 1.5 / T11：提示词闭环优化（已登记，待开始）
+
+- 定位：用图片筛选结果反哺提示词，形成“分析 → 生成对比提示词 → 人工运行生成 → 再 scan → 前后对比”的闭环。T11 只做分析、生成提示词文件与报告对比，**不自动调用远程 SD 服务**；自动调用远程服务的想法保留，不在本阶段实现。
+- 数据输入：现有 `report.json` 已有 verdict、flags 与解析后的 `PromptFields`；人工 good / bad 标注可选，格式为 `rel_path<TAB>good|bad<TAB>note`。
+- `sieve prompt-report`：按字段与短语统计样本量、verdict 分布、各 flag 命中率、Wilson 区间与风险排序；检测冲突约束（如 sparse 与 bold oversized motifs、边框与 border-free、正向否定约束堆叠）；输出 Markdown / TSV / JSON 与改写建议。样本量 < 5 的短语标“样本不足”，不作强结论。
+- `sieve prompt-variants`：从词表 / spec 生成 baseline、缩短正向提示词、把否定约束移入负向提示词、保留高表现字段等实验组；输出 `正向 || 反向` 格式（`image-creator --prompt-file` 可直接读取），并给出 `image-creator --prompt-file ... --log ...` 运行命令但不执行。
+- `sieve compare`：对比两份 `report.json` 的 verdict 比例、各维度 flag 命中率与变化，输出 before / after 表。
+- 评估口径：先用现有 97 张做探索性假设；真正结论必须经过 3 到 4 组受控批次，每组 30 到 50 张，并结合人工标签或 T10 美学分确认不是靠删词刷指标。成功标准是提示词类 warn 下降、reject 不增加、人工好评率或美学分不下降。
+- 依赖与边界：依赖 T9（报告格式）；可读取 T10 的 measures 但不阻塞 T10；不新增 GPU / 模型依赖；不修改 `image-creator`；不自动生成图片或调用远程服务。
+- 保留想法：未来可加 `--run-generation` 或独立调度器自动调用远程 SD 服务并循环，当前不实现、不承诺。
+
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE.
-- [x] F1. 计划合规审计：核对 T1 到 T9 全部完成、测试全绿、首版无范围蔓延（首版无 ML、无删除、无 GUI）；T10 是已批准的二期权项，完成后单独核对。
+- [x] F1. 计划合规审计：核对 T1 到 T9 全部完成、测试全绿、首版无范围蔓延（首版无 ML、无删除、无 GUI）；T10 是已批准的二期权项，T11 是已登记的提示词优化项，完成后单独核对。
 - [x] F2. 代码质量：`ruff check src/ tests/`（若可用）、公开函数类型注解齐全、无死代码、无调试输出、无 `unlink / rmtree / os.remove`。
 - [x] F3. 真实语料 QA：`sieve scan /home/opencode/oc-project/image-creator/output -o /tmp/sieve-final`，打开 `review.html` 人工核对：近纯色样本命中、`sd-portrait_175254863895` 边框命中、`sd-portrait_168369520651` 缺边框命中、`sd-portrait_172946423827` 与 `sd-portrait_165507825670` 配色命中、dHash 假阳性对经门控后无最终簇、元数据无告警；按 1024 / 768 / 512 分档核对无系统性误报；`report.json` 中每条 flag 都有 reason 与 evidence；真实目录扫描前后哈希清单一致。
 - [x] F4. 场景与边界审计：`apply` 只调用 `shutil.move`、默认 dry-run、搬运前校验 SHA-256、不覆盖同名；代码无网络调用；`image-creator` 与 `pic_purge` 未被修改。

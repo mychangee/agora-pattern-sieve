@@ -18,6 +18,7 @@
   - 现状：未实现，T10 也不包含；当前判定是并列叠加，没有分数加权或覆盖规则。
   - 前置条件：先有 T10 的美学分与一批人工 good / bad 标注样本，确认美学分方向和误报 / 漏报后，再决定是否值得做。
   - 候选实现：`verdict_policy = "strict" | "beauty_override"`，或给提示词类 flag 增加 `counts_toward_verdict` 开关 / 降级为 `info`。
+- [ ] **T11 未来扩展：自动调用远程 SD 服务生成实验批次**。T11 当前明确只做提示词分析、变体文件生成与报告对比，不自动生成图片；保留以后加 `--run-generation` 或独立调度器的想法，暂不实现、不承诺。
 
 ## 收到后怎么用
 - 放入真实语料校准与人工复核（`.omo/evidence/calibration.md`、`review.html`）。
