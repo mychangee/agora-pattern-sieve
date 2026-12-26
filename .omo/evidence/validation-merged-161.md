@@ -66,3 +66,10 @@
 - T11 提示词分析可同时用 85 bad 做失败归因、65 good 做正例对照；“density_mismatch” 是提示词符合度指标，不能直接当 good/bad 标签替代。
 - 新的高收益特征方向（待验证）：edge_density、高频细碎程度、线条尺度、饱和度 / 配色和谐、脏污检测；避免再用 `content_coverage` 单独判密集。
 - 下一步建议：把这 161 张固定为 `validation-set-161` 基线，所有阈值 / T10 模型 / T11 变体对比都在这份清单上报告 before / after。
+
+
+## 2026-12-26 恢复记录
+
+- 用户误删了原一期移动目录 `sieve-out/dest/待筛选_*` 下的 97 张图；已从早先 T9 E2E 的 `/tmp/opencode/sieve-apply-copy` 与 `/tmp/opencode/sieve-apply-dest/待筛选_20261226_003318/` 备份恢复，共 97 张，SHA-256 与 `.omo/evidence/report-real-97.json` 一致。
+- 恢复目录：`pattern-sieve/validation-97/`（未进 git）；`.omo/evidence/validation-set-161.tsv` 的 `location` 已更新为 `pattern-sieve/validation-97/<filename>`，161 行全部指向存在的文件。
+- `image-creator/output/` 现有 100 张新生成图（1024×1024、30 个不同提示词），未标注；已扫描建立基线（review 95 / keep 3 / reject 2）并生成可选标注模板 `labels/regen-100.tsv`。不需要重新标注旧 97 张；新 100 张仅在需要扩充验证集或准备 T11 实验时再标。
