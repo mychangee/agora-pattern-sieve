@@ -1,0 +1,51 @@
+section	metric	before_n	before_value	after_n	after_value	delta	delta_ci_low	delta_ci_high	note
+verdict	keep	97	0.0928	64	0.1094	0.0166			counts 9 -> 7
+verdict	review	97	0.8454	64	0.8906	0.0453			counts 82 -> 57
+verdict	reject	97	0.0619	64	0.0000	-0.0619			counts 6 -> 0
+flag	base_mismatch	97	0.3402	64	0.2344	-10.5831			hits 33 -> 15
+flag	border_missing	97	0.4536	64	0.2031	-25.0483			hits 44 -> 13
+flag	border_too_thick	97	0.0103	64	0.0156	0.5316			hits 1 -> 1
+flag	bright_clipped	97	0.0309	64	0.0156	-1.5303			hits 3 -> 1
+flag	center_weak	97	0.0825	64					hits 8 -> 0
+flag	colors_absent	97	0.0206	64	0.0156	-0.4994			hits 2 -> 1
+flag	corners_weak	97	0.0309	64					hits 3 -> 0
+flag	dark_clipped	97	0.0103	64					hits 1 -> 0
+flag	density_mismatch	97	0.5773	64	0.7344	15.7055			hits 56 -> 47
+flag	gradient_unexpected	97	0.1134	64	0.3594	24.5973			hits 11 -> 23
+flag	low_contrast	97	0.0722	64	0.0156	-5.6540			hits 7 -> 1
+flag	near_uniform	97	0.0619	64					hits 6 -> 0
+flag	noisy	97	0.0928	64					hits 9 -> 0
+flag	saturation_high	97		64	0.0469				hits 0 -> 3
+flag	seam_broken	97	0.0309	64					hits 3 -> 0
+measure	aspect	97	1.0000	64	1.0000	0.0000			median
+measure	blank_ratio	97	0.0000	64	0.0388	0.0388			median
+measure	bright_clip_ratio	97	0.0032	64	0.0006	-0.0026			median
+measure	center_ratio	97	0.1598	64	0.1625	0.0027			median
+measure	chroma_mean	97	0.1800	64	0.3010	0.1210			median
+measure	content_coverage	97	1.0000	64	0.9612	-0.0388			median
+measure	corner_ratio	97	0.1593	64	0.1593	0.0000			median
+measure	dark_clip_ratio	97	0.0000	64	0.0000	0.0000			median
+measure	dhash_value	97	0.0000	64	0.0000	0.0000			median
+measure	edge_density	97	12.8255	64	5.1236	-7.7019			median
+measure	frame_strength	97	1.3691	64	1.6847	0.3157			median
+measure	gradient_energy	97	5.0528	64	17.0769	12.0241			median
+measure	has_border	97	0.0000	64	0.0000	0.0000			median
+measure	height	97	1024.0000	64	1024.0000	0.0000			median
+measure	hist_peak	97	0.3009	64	0.4028	0.1020			median
+measure	laplacian_p99	97	161.0000	64	131.0000	-30.0000			median
+measure	laplacian_var	97	2899.5046	64	887.6341	-2011.8706			median
+measure	luma_mean	97	132.9400	64	128.2365	-4.7036			median
+measure	luma_std	97	50.8656	64	56.0351	5.1694			median
+measure	margin_edge_ratio	97	1.0070	64	0.9395	-0.0676			median
+measure	min_side	97	1024.0000	64	1024.0000	0.0000			median
+measure	near_median_ratio	97	0.4265	64	0.5357	0.1092			median
+measure	noise_mad	97	2.0000	64	1.0000	-1.0000			median
+measure	quadrant_entropy	97	0.9999	64	0.9987	-0.0012			median
+measure	ring_ratio	97	0.9977	64	0.9908	-0.0070			median
+measure	saturation_mean	97	0.3759	64	0.4880	0.1121			median
+measure	seam_lr	97	2.5399	64	7.5644	5.0246			median
+measure	seam_tb	97	2.9974	64	7.0758	4.0784			median
+measure	symmetry	97	0.0351	64	0.0277	-0.0074			median
+measure	top_nearest_distance	97	10.7935	64	11.2896	0.4961			median
+measure	top_share	97	0.2500	64	0.3179	0.0679			median
+measure	width	97	1024.0000	64	1024.0000	0.0000			median
