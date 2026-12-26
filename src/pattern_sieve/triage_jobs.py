@@ -119,7 +119,14 @@ class JobManager:
         self._worker = threading.Thread(target=self._worker_loop, name="sieve-scan-jobs", daemon=True)
         self._worker.start()
 
-    def submit_scan(self, root: Path | str, *, out: Path | str | None = None, config: Path | str | None = None) -> dict[str, Any]:
+    def submit_scan(
+        self,
+        root: Path | str,
+        *,
+        out: Path | str | None = None,
+        config: Path | str | None = None,
+        overwrite_out: bool = False,
+    ) -> dict[str, Any]:
         root_path = self._resolve_allowed(root, label="扫描目录")
         if not root_path.is_dir():
             raise TriageError(f"扫描目录不存在：{root_path}", code="scan_root_missing")
@@ -145,6 +152,19 @@ class JobManager:
                     result = copy.deepcopy(existing)
                     result["idempotent"] = True
                     return result
+            if out_path.exists():
+                if not out_path.is_dir():
+                    raise ConflictError(f"输出路径不是目录：{out_path}", code="out_not_directory")
+                try:
+                    non_empty = any(out_path.iterdir())
+                except OSError as exc:
+                    raise TriageError(f"输出目录不可读：{exc}", code="unreadable_out", status=403) from exc
+                if non_empty and not overwrite_out:
+                    raise ConflictError(
+                        f"输出目录已存在且非空：{out_path}；需要 overwrite_out=true 确认",
+                        code="out_not_empty",
+                        details={"out": str(out_path)},
+                    )
             job = {
                 "id": job_id,
                 "status": "queued",

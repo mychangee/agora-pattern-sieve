@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import secrets
 import threading
 import time
@@ -35,6 +36,7 @@ MAX_IMAGE_PIXELS = 40_000_000
 MAX_REPORT_BYTES = 50 * 1024 * 1024
 MAX_REPORT_IMAGES = 20000
 MAX_IDS = 5000
+MAX_FS_ENTRIES = 2000
 BOOTSTRAP_TTL_SECONDS = 600
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
@@ -257,6 +259,120 @@ def _is_within(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
 
+def _natural_key(value: str) -> list[tuple[int, Any]]:
+    parts: list[tuple[int, Any]] = []
+    buffer = ""
+    digits = False
+    for char in value:
+        is_digit = char.isdigit()
+        if buffer and is_digit != digits:
+            parts.append((1, int(buffer)) if digits else (0, buffer.casefold()))
+            buffer = ""
+        buffer += char
+        digits = is_digit
+    if buffer:
+        parts.append((1, int(buffer)) if digits else (0, buffer.casefold()))
+    return parts
+
+
+def _list_fs_directory(
+    allow_roots: list[Path] | tuple[Path, ...],
+    *,
+    raw_path: str = "",
+    mode: str = "dir",
+    ext: str = "",
+    hidden: bool = False,
+    max_entries: int = MAX_FS_ENTRIES,
+) -> dict[str, Any]:
+    if mode not in ("dir", "file"):
+        raise TriageError(f"未知浏览模式：{mode}", code="invalid_query")
+    roots: list[Path] = []
+    for root in allow_roots:
+        resolved_root = Path(root).resolve()
+        if resolved_root not in roots:
+            roots.append(resolved_root)
+    if raw_path:
+        if "\x00" in raw_path:
+            raise TriageError("路径非法", code="invalid_query")
+        try:
+            target = Path(raw_path).expanduser().resolve()
+        except (OSError, RuntimeError) as exc:
+            raise TriageError(f"路径无法解析：{raw_path}", code="invalid_query") from exc
+        matching = [root for root in roots if _is_within(target, root)]
+        if not matching:
+            raise TriageError(f"路径不在允许的根目录内：{raw_path}", code="path_not_allowed", status=403)
+        root = max(matching, key=lambda item: len(item.parts))
+        if not target.exists():
+            raise NotFoundError(f"目录不存在：{raw_path}", code="dir_not_found")
+        if not target.is_dir():
+            raise TriageError(f"路径不是目录：{raw_path}", code="not_a_directory")
+    else:
+        if not roots:
+            raise TriageError("没有允许的根目录", code="no_roots", status=403)
+        root = roots[0]
+        target = root
+        if not target.is_dir():
+            raise NotFoundError(f"根目录不存在：{root}", code="dir_not_found")
+    parent = None if target == root else target.parent
+    exts = {part.strip().lstrip(".").lower() for part in str(ext).split(",") if part.strip()} if ext else set()
+    entries: list[dict[str, str]] = []
+    truncated = False
+    try:
+        with os.scandir(target) as iterator:
+            for entry in iterator:
+                name = entry.name
+                if not name or (name.startswith(".") and not hidden):
+                    continue
+                full = target / name
+                try:
+                    resolved = full.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    continue
+                if not any(_is_within(resolved, allowed) for allowed in roots):
+                    continue
+                try:
+                    is_dir = resolved.is_dir()
+                    is_file = resolved.is_file()
+                except OSError:
+                    continue
+                if is_dir:
+                    entry_type = "dir"
+                elif is_file:
+                    entry_type = "file"
+                else:
+                    continue
+                if mode == "dir" and entry_type != "dir":
+                    continue
+                if mode == "file" and entry_type == "file" and exts:
+                    if resolved.suffix.lower().lstrip(".") not in exts:
+                        continue
+                entries.append({"name": name, "path": str(resolved), "type": entry_type})
+                if len(entries) > max(1, max_entries) * 5:
+                    truncated = True
+                    break
+    except FileNotFoundError as exc:
+        raise NotFoundError(f"目录不存在：{target}", code="dir_not_found") from exc
+    except PermissionError as exc:
+        raise TriageError(f"目录不可读：{target}", code="unreadable_dir", status=403) from exc
+    except NotADirectoryError as exc:
+        raise TriageError(f"路径不是目录：{target}", code="not_a_directory") from exc
+    except OSError as exc:
+        raise TriageError(f"无法读取目录：{exc}", code="unreadable_dir", status=403) from exc
+    entries.sort(key=lambda item: (0 if item["type"] == "dir" else 1, _natural_key(item["name"])))
+    if len(entries) > max_entries:
+        truncated = True
+        entries = entries[:max_entries]
+    return {
+        "ok": True,
+        "root": str(root),
+        "path": str(target),
+        "parent": str(parent) if parent is not None else None,
+        "roots": [str(item) for item in roots],
+        "entries": entries,
+        "truncated": truncated,
+    }
+
+
 class TriageHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -457,6 +573,21 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                 return
             if not self._authorized():
                 self._json(401, {"ok": False, "code": "unauthorized", "message": "需要 token"})
+                return
+            if path == "/api/fs/list":
+                mode = (query.get("mode") or ["dir"])[0]
+                raw_hidden = (query.get("hidden") or ["0"])[0].strip().lower()
+                if raw_hidden not in ("0", "1", "true", "false"):
+                    raise TriageError(f"hidden 参数非法：{raw_hidden}", code="invalid_query")
+                result = _list_fs_directory(
+                    self.server.allow_roots,
+                    raw_path=(query.get("path") or [""])[0],
+                    mode=mode,
+                    ext=(query.get("ext") or [""])[0],
+                    hidden=raw_hidden in ("1", "true"),
+                    max_entries=MAX_FS_ENTRIES,
+                )
+                self._json(200, result)
                 return
             if path == "/api/state":
                 table = self.server.store.load_labels()
@@ -666,6 +797,7 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                         payload.get("root", ""),
                         out=payload.get("out") or None,
                         config=payload.get("config") or None,
+                        overwrite_out=bool(payload.get("overwrite_out")),
                     )
                 except ValueError as exc:
                     raise TriageError(f"任务参数非法：{exc}", code="invalid_request") from exc
@@ -761,6 +893,13 @@ button.danger { color:#8d2218; }
 .progress > div { height:100%; width:0; background:var(--accent); transition:width 0.2s; }
 pre { white-space:pre-wrap; font-size:12px; }
 .error { color:#a32a1f; font-size:12px; white-space:pre-wrap; }
+.field { display:flex; gap:4px; align-items:center; }
+.picker { width:min(760px, 92vw); max-height:88vh; border:1px solid var(--line); border-radius:10px; padding:12px; background:var(--card); color:var(--ink); }
+.picker::backdrop { background:rgba(0,0,0,0.3); }
+.picker-list { margin-top:8px; max-height:46vh; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:4px; display:flex; flex-direction:column; gap:2px; background:#fff; }
+.picker-entry { display:flex; gap:8px; align-items:center; text-align:left; border:1px solid transparent; background:#fff; padding:5px 7px; border-radius:4px; cursor:pointer; width:100%; }
+.picker-entry.selected { border-color:var(--accent); background:#eef2f5; }
+.crumb { padding:2px 6px; font-size:12px; }
 </style>
 </head>
 <body>
@@ -808,9 +947,9 @@ pre { white-space:pre-wrap; font-size:12px; }
 <section id="panel-collect" class="panel">
   <h3 style="font-size:14px">扫描任务</h3>
   <div class="row">
-    <input id="scan-root" placeholder="扫描目录（需在 --allow-root 内）" style="min-width:320px">
-    <input id="scan-out" placeholder="输出目录（可选）" style="min-width:220px">
-    <input id="scan-config" placeholder="sieve.toml（可选）" style="min-width:180px">
+    <span class="field"><input id="scan-root" placeholder="扫描目录（需在 --allow-root 内）" style="min-width:300px"><button type="button" data-picker="scan-root">浏览</button></span>
+    <span class="field"><input id="scan-out" placeholder="输出目录（可选）" style="min-width:200px"><button type="button" data-picker="scan-out">浏览</button><button type="button" data-picker-clear="scan-out">清空</button></span>
+    <span class="field"><input id="scan-config" placeholder="sieve.toml（可选）" style="min-width:170px"><button type="button" data-picker="scan-config">浏览</button><button type="button" data-picker-clear="scan-config">清空</button></span>
     <button id="scan-start">开始扫描</button>
     <button id="scan-cancel" class="danger">取消任务</button>
   </div>
@@ -822,7 +961,7 @@ pre { white-space:pre-wrap; font-size:12px; }
   </div>
   <h3 style="font-size:14px;margin-top:14px">候选采集</h3>
   <div class="row">
-    <input id="report-path" placeholder="report.json 路径" style="min-width:420px">
+    <span class="field"><input id="report-path" placeholder="report.json 路径" style="min-width:400px"><button type="button" data-picker="report-path">浏览</button><button type="button" data-picker-clear="report-path">清空</button></span>
     <select id="strategy"><option value="boundary">boundary</option><option value="stratified">stratified</option><option value="random">random</option></select>
     <input id="count" type="number" value="30" min="1" style="width:80px">
     <input id="seed" type="number" value="42" style="width:80px">
@@ -843,6 +982,36 @@ pre { white-space:pre-wrap; font-size:12px; }
   </div>
   <div id="conflicts-list" class="list" style="margin-top:8px"></div>
 </section>
+<dialog id="picker-dialog" class="picker" aria-labelledby="picker-title">
+  <div class="row" style="justify-content:space-between">
+    <strong id="picker-title">选择目录</strong>
+    <span class="field"><span class="muted">允许根</span><select id="picker-roots"></select></span>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button type="button" id="picker-up">上一级</button>
+    <span id="picker-crumbs" class="row"></span>
+    <button type="button" id="picker-refresh">刷新</button>
+    <label class="muted"><input id="picker-hidden" type="checkbox"> 显示隐藏</label>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <input id="picker-jump" placeholder="粘贴路径后回车前往" style="flex:1;min-width:240px">
+    <button type="button" id="picker-go">前往</button>
+  </div>
+  <div id="picker-path" class="muted" style="margin-top:6px"></div>
+  <div id="picker-error" class="error"></div>
+  <div id="picker-list" class="picker-list" role="listbox" aria-label="目录与文件"></div>
+  <div id="picker-truncated" class="muted" style="display:none">目录项过多，只显示前 2000 项；可粘贴路径直接前往。</div>
+  <div class="row" id="picker-new-row" style="display:none;margin-top:8px">
+    <input id="picker-new-name" placeholder="新建子目录名（单个路径段）">
+    <span class="muted">或选择已有目录</span>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:10px">
+    <span id="picker-hint" class="muted"></span>
+    <button type="button" id="picker-choose-dir" class="good">选择当前目录</button>
+    <button type="button" id="picker-choose-file" class="good" style="display:none">选择此文件</button>
+    <button type="button" id="picker-cancel">取消</button>
+  </div>
+</dialog>
 <div id="toast" class="toast"></div>
 <script nonce="__NONCE__">
 const TOKEN = __TOKEN__;
@@ -1249,17 +1418,27 @@ async function pollJob(jobId) {
     $("job-status").textContent = "任务查询失败：" + errText(err);
   }
 }
+async function submitScan(payload, retried) {
+  try {
+    const data = await api("/api/jobs/scan", {method: "POST", body: JSON.stringify(payload)});
+    renderJob(data.job);
+    pollJob(data.job.id);
+  } catch (err) {
+    if (err.code === "out_not_empty" && !retried && confirm(err.message + "\n确认覆盖该目录下的 report 文件？")) {
+      payload.overwrite_out = true;
+      await submitScan(payload, true);
+      return;
+    }
+    alert(errText(err));
+  }
+}
 async function startScan() {
   const root = $("scan-root").value.trim();
   if (!root) { alert("请输入扫描目录"); return; }
   const payload = {root};
   if ($("scan-out").value.trim()) payload.out = $("scan-out").value.trim();
   if ($("scan-config").value.trim()) payload.config = $("scan-config").value.trim();
-  try {
-    const data = await api("/api/jobs/scan", {method: "POST", body: JSON.stringify(payload)});
-    renderJob(data.job);
-    pollJob(data.job.id);
-  } catch (err) { alert(errText(err)); }
+  await submitScan(payload, false);
 }
 async function cancelScan() {
   if (!currentJobId) return;
@@ -1346,6 +1525,213 @@ $("use-report").onclick = () => {
   if (match) $("report-path").value = match[1].trim();
   $("preview-btn").click();
 };
+const PICKER_FIELDS = {
+  "scan-root": {mode: "dir", title: "选择扫描目录"},
+  "scan-out": {mode: "dir", allowNewSubdir: true, title: "选择输出目录"},
+  "scan-config": {mode: "file", exts: ["toml"], title: "选择配置文件"},
+  "report-path": {mode: "file", exts: ["json"], title: "选择报告文件"},
+};
+let picker = null;
+function pickerParent(value) {
+  const trimmed = String(value || "").replace(/\/+$/, "");
+  const index = trimmed.lastIndexOf("/");
+  if (index < 0) return "";
+  if (index === 0) return "/";
+  return trimmed.slice(0, index);
+}
+function pickerJoin(base, name) {
+  return base.endsWith("/") ? base + name : base + "/" + name;
+}
+function pickerShowError(err) {
+  $("picker-error").textContent = err ? errText(err) : "";
+}
+async function pickerLoad(path, options = {}) {
+  if (!picker) return;
+  const seq = ++picker.seq;
+  const params = new URLSearchParams();
+  if (path) params.set("path", path);
+  params.set("mode", picker.config.mode);
+  if (picker.config.exts) params.set("ext", picker.config.exts.join(","));
+  params.set("hidden", $("picker-hidden").checked ? "1" : "0");
+  let data;
+  try {
+    data = await api("/api/fs/list?" + params.toString());
+  } catch (err) {
+    if (seq === picker.seq) throw err;
+    return;
+  }
+  if (!picker || seq !== picker.seq) return;
+  picker.data = data;
+  picker.selected = null;
+  if (options.preselect) {
+    const found = data.entries.find((entry) => entry.name === options.preselect);
+    if (found) picker.selected = found;
+  }
+  pickerShowError(null);
+  renderPicker();
+  if (data.path) localStorage.setItem("sievePicker:" + picker.field, data.path);
+}
+async function pickerNavigate(path) {
+  try { await pickerLoad(path); } catch (err) { pickerShowError(err); }
+}
+function renderPicker() {
+  const data = picker.data;
+  if (!data) return;
+  $("picker-path").textContent = data.path;
+  $("picker-truncated").style.display = data.truncated ? "block" : "none";
+  $("picker-up").disabled = !data.parent;
+  const roots = $("picker-roots");
+  roots.innerHTML = data.roots.map((root) => `<option value="${esc(root)}">${esc(root)}</option>`).join("");
+  roots.value = data.root;
+  const crumbs = $("picker-crumbs");
+  crumbs.innerHTML = "";
+  const rootParts = data.root.split("/").filter(Boolean);
+  const rootLabel = rootParts.length ? rootParts[rootParts.length - 1] : "/";
+  const rootButton = document.createElement("button");
+  rootButton.type = "button";
+  rootButton.className = "crumb";
+  rootButton.textContent = rootLabel;
+  rootButton.onclick = () => pickerNavigate(data.root);
+  crumbs.appendChild(rootButton);
+  const relative = data.path === data.root ? "" : data.path.slice(data.root.length).replace(/^\/+/, "");
+  let accumulated = data.root;
+  for (const part of relative ? relative.split("/") : []) {
+    accumulated = pickerJoin(accumulated, part);
+    const target = accumulated;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "crumb";
+    button.textContent = part;
+    button.onclick = () => pickerNavigate(target);
+    crumbs.appendChild(button);
+  }
+  const list = $("picker-list");
+  list.innerHTML = "";
+  if (!data.entries.length) {
+    const empty = document.createElement("div");
+    empty.className = "muted";
+    empty.textContent = picker.config.mode === "dir" ? "这里没有子目录" : "这里没有可选项";
+    list.appendChild(empty);
+  }
+  data.entries.forEach((entry) => {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "picker-entry" + (picker.selected && picker.selected.path === entry.path ? " selected" : "");
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", picker.selected && picker.selected.path === entry.path ? "true" : "false");
+    row.textContent = (entry.type === "dir" ? "📁 " : "📄 ") + entry.name;
+    row.title = entry.path;
+    row.onclick = () => { picker.selected = entry; renderPicker(); };
+    row.ondblclick = () => {
+      if (entry.type === "dir") pickerNavigate(entry.path);
+      else if (picker.config.mode === "file") pickerChooseFile();
+    };
+    list.appendChild(row);
+  });
+  const isDirMode = picker.config.mode === "dir";
+  $("picker-choose-dir").style.display = isDirMode ? "inline-block" : "none";
+  $("picker-choose-file").style.display = isDirMode ? "none" : "inline-block";
+  $("picker-choose-file").disabled = !(picker.selected && picker.selected.type === "file");
+  $("picker-new-row").style.display = picker.config.allowNewSubdir ? "flex" : "none";
+  $("picker-hint").textContent = picker.config.allowNewSubdir
+    ? "可选已有目录或填新子目录名；非空目录提交时会要求确认"
+    : (isDirMode ? "只能选择允许根目录内的目录" : "只能选择允许根目录内的文件");
+}
+function closePicker() {
+  const dialog = $("picker-dialog");
+  if (dialog.open) dialog.close();
+}
+function pickerChooseFile() {
+  if (!picker || !picker.selected || picker.selected.type !== "file") return;
+  $(picker.field).value = picker.selected.path;
+  closePicker();
+}
+async function openPicker(field) {
+  const config = PICKER_FIELDS[field];
+  if (!config) return;
+  picker = {field, config, seq: 0, data: null, selected: null, returnFocus: document.activeElement};
+  $("picker-title").textContent = config.title;
+  $("picker-hidden").checked = false;
+  $("picker-new-name").value = "";
+  $("picker-jump").value = "";
+  pickerShowError(null);
+  $("picker-dialog").showModal();
+  const remembered = localStorage.getItem("sievePicker:" + field) || "";
+  let candidate = ($(field).value.trim() || remembered).trim();
+  let preselect = "";
+  if (candidate && config.mode === "file") {
+    preselect = candidate.split("/").filter(Boolean).pop() || "";
+  }
+  let steps = 0;
+  while (candidate && steps < 40) {
+    try {
+      await pickerLoad(candidate, {preselect});
+      return;
+    } catch (err) {
+      if (err.code === "not_a_directory") {
+        preselect = candidate.split("/").filter(Boolean).pop() || "";
+        candidate = pickerParent(candidate);
+      } else if (err.code === "dir_not_found" || err.code === "path_not_allowed") {
+        candidate = pickerParent(candidate);
+      } else {
+        pickerShowError(err);
+        try { await pickerLoad("", {}); } catch (fallbackErr) { pickerShowError(fallbackErr); }
+        return;
+      }
+      steps++;
+    }
+  }
+  try { await pickerLoad("", {}); } catch (err) { pickerShowError(err); }
+  if (steps > 0) toast("原路径不可用，已回到允许根目录");
+}
+document.querySelectorAll("[data-picker]").forEach((button) => {
+  button.addEventListener("click", () => openPicker(button.dataset.picker));
+});
+document.querySelectorAll("[data-picker-clear]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const field = button.dataset.pickerClear;
+    $(field).value = "";
+    $(field).focus();
+  });
+});
+$("picker-roots").onchange = () => { if ($("picker-roots").value) pickerNavigate($("picker-roots").value); };
+$("picker-up").onclick = () => { if (picker && picker.data && picker.data.parent) pickerNavigate(picker.data.parent); };
+$("picker-refresh").onclick = () => { if (picker && picker.data) pickerNavigate(picker.data.path); };
+$("picker-hidden").onchange = () => { if (picker && picker.data) pickerNavigate(picker.data.path); };
+$("picker-go").onclick = () => {
+  const value = $("picker-jump").value.trim();
+  if (value) pickerNavigate(value);
+};
+$("picker-jump").onkeydown = (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    const value = $("picker-jump").value.trim();
+    if (value) pickerNavigate(value);
+  }
+};
+$("picker-choose-dir").onclick = () => {
+  if (!picker || !picker.data) return;
+  let value = picker.data.path;
+  if (picker.config.allowNewSubdir) {
+    const newName = $("picker-new-name").value.trim();
+    if (newName) {
+      if (newName.includes("/") || newName.includes("\\") || newName === "." || newName === "..") {
+        pickerShowError(new Error("新建子目录名只能是单个路径段"));
+        return;
+      }
+      value = pickerJoin(value, newName);
+    }
+  }
+  $(picker.field).value = value;
+  closePicker();
+};
+$("picker-choose-file").onclick = pickerChooseFile;
+$("picker-cancel").onclick = closePicker;
+$("picker-dialog").addEventListener("cancel", (event) => { event.preventDefault(); closePicker(); });
+$("picker-dialog").addEventListener("close", () => {
+  const target = picker && picker.returnFocus;
+  if (target && typeof target.focus === "function") target.focus();
+});
 loadItems().catch((err) => { document.body.insertAdjacentHTML("afterbegin", `<pre class="error">${esc(errText(err))}</pre>`); });
 if (currentJobId) pollJob(currentJobId);
 </script>
