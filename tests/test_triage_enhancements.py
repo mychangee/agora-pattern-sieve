@@ -688,3 +688,58 @@ def test_paths_with_spaces_chinese_and_case_distinct(tmp_path: Path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_labels_encoding_bom_gb18030_crlf_and_zone_identifier(tmp_path: Path):
+    root = tmp_path / "annotation"
+    (root / "images").mkdir(parents=True)
+    fx.save_png(fx.solid(size=(64, 64)), root / "images" / "a.png")
+    header = "filename\tlabel\tnote\tsource\tlocation\tsieve_verdict\r\n"
+    row = "a.png\treviwe\t待定中文\tsrc\tpattern-sieve/annotation/images/a.png\treview\r\n"
+    zone = "a.png:Zone.Identifier\tgood\tbad\tsrc\tpattern-sieve/annotation/images/a.png\treview\r\n"
+    (root / "labels.tsv").write_bytes((header + row + zone).encode("gb18030"))
+    table = TriageStore(root).load_labels()
+    assert table.encoding == "gb18030"
+    assert [item["filename"] for item in table.rows] == ["a.png"]
+    assert table.rows[0]["label"] == "review" and table.rows[0]["note"] == "待定中文"
+    (root / "labels.tsv").write_bytes(b"\xef\xbb\xbf" + (header + row).encode("utf-8"))
+    table2 = TriageStore(root).load_labels()
+    assert table2.encoding == "utf-8-sig" and table2.rows[0]["label"] == "review"
+    incoming = tmp_path / "incoming.tsv"
+    incoming.write_text("filename\tlabel\tnote\na.png:Zone.Identifier\tgood\tx\n", encoding="utf-8")
+    result = TriageStore(root).import_labels(incoming)
+    assert result["skipped"] == 1 and result["updated"] == 0
+
+
+def test_report_index_cache_invalidates_on_report_change(tmp_path: Path):
+    root, store = make_annotation(tmp_path, [("a.png", "good", "")])
+    report = root / "reports" / "report.json"
+    payload = {
+        "images": [
+            {
+                "path": str(root / "images" / "a.png"),
+                "results": [{"dimension": "semantic", "measures": {"aesthetic_score": 3.0}, "flags": [{"code": "aesthetic_too_low"}]}],
+            }
+        ]
+    }
+    report.write_text(json.dumps(payload), encoding="utf-8")
+    server = _server(tmp_path, root)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, raw, _ = _req(server, "GET", "/api/items?query=a.png")
+        item = json.loads(raw)["items"][0]
+        assert item["flags"] == ["aesthetic_too_low"] and item["measures"]["aesthetic_score"] == 3.0
+        payload["images"][0]["results"][0]["measures"]["aesthetic_score"] = 4.2
+        payload["images"][0]["results"][0]["flags"] = [{"code": "aesthetic_low"}]
+        report.write_text(json.dumps(payload), encoding="utf-8")
+        stat = report.stat()
+        import os
+        os.utime(report, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+        status, raw, _ = _req(server, "GET", "/api/items?query=a.png")
+        item = json.loads(raw)["items"][0]
+        assert item["flags"] == ["aesthetic_low"] and item["measures"]["aesthetic_score"] == 4.2
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

@@ -254,7 +254,7 @@ sieve triage verify-validation annotation/versions/v2
 ## 测试
 
 ```bash
-python3 -m pytest            # 120 个默认测试，离线、不依赖模型
+python3 -m pytest            # 122 个默认测试，离线、不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fetch 模型）
 ```
 

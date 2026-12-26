@@ -57,11 +57,11 @@ src/pattern_sieve/
 ## 测试
 
 ```bash
-python3 -m pytest            # 120 默认测试，离线不依赖模型
+python3 -m pytest            # 122 默认测试，离线不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fetch 模型）
 ```
 
-夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 128 个测试（120 默认 + 8 ml）。
+夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 130 个测试（122 默认 + 8 ml）。
 
 ## T12 约定
 

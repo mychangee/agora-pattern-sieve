@@ -348,7 +348,7 @@ class TriageStore:
         rows: list[dict[str, str]] = []
         for raw in reader:
             row = {column: (raw.get(column) or "").strip() for column in columns}
-            if not row.get("filename"):
+            if not row.get("filename") or "Zone.Identifier" in row["filename"]:
                 continue
             if "label" in row:
                 row["label"] = normalize_label(row.get("label"))
@@ -1399,7 +1399,7 @@ class TriageStore:
         skipped = 0
         for raw in incoming_rows:
             filename = (raw.get("filename") or raw.get("file") or "").strip()
-            if not filename:
+            if not filename or "Zone.Identifier" in filename:
                 skipped += 1
                 continue
             filename = _safe_name(filename)
