@@ -57,11 +57,11 @@ src/pattern_sieve/
 ## 测试
 
 ```bash
-python3 -m pytest            # 122 默认测试，离线不依赖模型
+python3 -m pytest            # 127 默认测试，离线不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fetch 模型）
 ```
 
-夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 130 个测试（122 默认 + 8 ml）。
+夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 135 个测试（127 默认 + 8 ml）。
 
 ## T12 约定
 
@@ -73,7 +73,8 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fet
 - 冲突有稳定 ID；ignore 只绑定冲突自身事实，不随无关 labels 编辑失效；解决动作写 `conflict_resolve` 并支持 undo；压缩/归档行写 `meta/orphan-rows.tsv`、`meta/duplicate-rows-<batch>.tsv`，不删除。
 - `sieve triage export-validation` 生成 `annotation/versions/<version>/`（labels/README/manifest/index），`manifest.json` 是下游权威来源；`versions/*/images/` 进 `.gitignore`。
 - `triage import --source-buckets` 默认 copy + dry-run；mapping 元数据写 `import-log.jsonl` 不污染 note；copy 导入撤销隔离到 `.triage-undo/<batch>/`。
-- 扫描 job 存 `<served root>/meta/jobs/<id>.json`；单 worker 队列、幂等提交、cancel 下一张前停止、重启把 queued/running 标 interrupted；out 不得在被扫描目录或冻结 annotation 内。
+- 扫描 job 存 `<served root>/meta/jobs/<id>.json`；单 worker 队列、幂等提交、cancel 下一张前停止、重启把 queued/running 标 interrupted；out 不得在被扫描目录或冻结 annotation 内；out 已存在且非空需要 `overwrite_out=true` 否则 409 `out_not_empty`。
+- `GET /api/fs/list` 只读列出 `--allow-root` 内目录项，响应仅 name/path/type（无 size/mtime/内容），符号链接解析后越界跳过/拒绝，条目上限 `MAX_FS_ENTRIES=2000`，嵌套根取最深根并禁止上跳；工作台路径输入框的“浏览”弹窗依赖该接口，提交时仍重新校验。
 - `sieve.toml` 的 `clip_affects_verdict` / `ocr_affects_verdict` / `aesthetic_fail_threshold` 可能由用户本地调整；不要把用户未提交配置改动当默认值覆盖。
 
 ## 计划与证据

@@ -10,7 +10,7 @@
 
 **Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1.5 天；T13 CLI 全功能 UI 覆盖另计约 1 到 1.5 天，需 T10/T11/T12 完成后开始）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4、T10 与 T12（含剩余增强）已完成并验证，130 个 pytest 通过（122 默认 + 8 ml）；真实浏览器 control-ui 实测因本机无浏览器/Playwright 跳过并记录在 `.omo/evidence/t12-live-report.md`；T11（提示词闭环优化）、T13（CLI 全功能 UI 覆盖）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4、T10 与 T12（含剩余增强）已完成并验证，135 个 pytest 通过（127 默认 + 8 ml）；真实浏览器 control-ui 实测因本机无浏览器/Playwright 跳过并记录在 `.omo/evidence/t12-live-report.md`；T11（提示词闭环优化）、T13（CLI 全功能 UI 覆盖）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -574,7 +574,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - 用临时工作区加固定小夹具（合成图片、小 report、预置缺失/未知/sha 变化/目录不一致冲突），启动 `sieve triage serve`，用 `control-ui` 在真实浏览器走：筛选/搜索/分页、单张 G/B/U、备注、批量选择与 Shift 连选、全选当前筛选、批量标注、review→reject 与 keep→reject 移动、整批 undo、collect 预览/确认/撤销、冲突解决与忽略（含 409 重载提示）、scan job 启动/进度/取消/刷新恢复、只读移动拒绝、键盘 G/B/U/Z。
 - 每个场景保存截图 `.omo/evidence/t12-live-<scenario>.png`，并写 `.omo/evidence/t12-live-report.md`：场景、预期、实际、pass/fail、浏览器控制台报错、服务端日志摘要。本机缺浏览器或技能不可用时明确记录跳过原因，不伪造截图或结果。默认 pytest 仍不依赖浏览器与外网。
 
-### 8. 路径选择弹窗（UI 文件/目录浏览，T12 后续增强，约 0.5 到 0.75 天）
+### 8. 路径选择弹窗（UI 文件/目录浏览，T12 后续增强，2026-12-26 已实现）
 
 **目标**：工作台里所有路径输入都能点“浏览”选择，不再手抄绝对路径。**非目标**：不上传文件、不在弹窗里读写内容、不新增 CLI 功能、不引入前端构建链。
 
