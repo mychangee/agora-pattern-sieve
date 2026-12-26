@@ -485,68 +485,92 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   - 文档更新 README、AGENTS、`annotation/README.md`；不把真实语料或标注文件放进单元测试；不引入外部 CDN、云端鉴权、远程 SD 调用或文件删除。
 - 不做：不做云端 / 多用户鉴权（仅本机一次性 token）、不做桌面客户端、不自动改用户词表、不自动调用远程 SD 生成、不在 `annotation/` 移动已有基准图、不覆盖已有图片。
 
-## T12 剩余增强（已登记，待实现，约 1 到 1.5 天）
+## T12 剩余增强（已登记，待实现，约 2 天）
 
-**实施顺序与依赖**：先补 WAL/并发/缓存测试与数据层（第 6 项）→ 旧桶导入与 `export-validation`（1、2，互相独立）→ 冲突解决（4，依赖事务/actions）→ UI 批量多选（3，依赖现有 `/api/action`）→ UI 扫描 job（5，独立）→ `control-ui` 实测（7）。每项结束都要跑默认 `pytest`，不把真实语料/浏览器依赖引入默认测试。
+**目标**：补齐 T12 的可恢复性、安全边界与 UI 闭环。**非目标**：远程 SD 调用、T11 提示词优化、T13 完整 scan/models UI。
+
+**实施顺序**：0 共通约定与安全修复（先做）→ 6 测试底座（随每项补）→ 1、2（互相独立）→ 4 冲突解决 → 3 UI 批量 → 5 scan job → 7 `control-ui` 实测。每项单独可合并，结束跑默认 `pytest`；真实模型测试仍只在 `-m ml`，浏览器只在第 7 项使用。
+
+### 0. 共通约定与安全修复（前置）
+
+- **写锁与事务**：`TriageStore` 增加进程内 `threading.RLock`，所有写操作（label/move/import/conflict_resolve/undo/collect/backup）串行；跨进程 CLI 与 server 用 `fcntl.flock` 覆盖完整 read-check-write（当前只锁写入段，`expected_revision` 检查在锁外，存在 TOCTOU）。锁内重读 labels、校验 revision、执行文件操作、追加 action、原子替换 labels。锁文件位置与忽略规则保持不变，锁不可获取时返回可重试错误而非静默跳过。
+- **统一 undo 栈**：可撤销类型为 `label`、`move`、`label_and_move`、`import`、`conflict_resolve`。`undo_last` 取最近一条 committed 且未被任何 committed `undo` 的 `undone_action` 引用的动作；没有则返回 400 `nothing_to_undo`，重复调用不能重复撤销同一动作。`undo` 本身只追加日志，不再被撤销。`undo` 前逐项校验当前状态等于动作后状态（标签/note/location/sha/目标文件），被外部改过返回 409 并列出冲突项。`collect` 撤销仍走独立批次 API，不进入通用 undo 栈。撤销 import 的 copy 模式把导入副本隔离到 `<root>/.triage-undo/<batch>/`，不删除；move 模式仅当原位置空且 sha 一致时移回。撤销 conflict_resolve 应用 action 中保存的 inverse，并恢复被归档行的原行序。`latest_action_id()` 与 `undo_last()` 共用同一套可撤销判定。
+- **路径白名单**：`serve --allow-root PATH` 可重复，默认包含被 serve 的 root 与启动 cwd，启动时全部 `resolve()`。API 传入的任意路径（collect 的 report、候选源文件、job 的 root/out/config）必须 `realpath` 后落在某个 allow-root 内；拒绝 `..` 与符号链接逃逸，返回 403。写路径额外禁止落入冻结的 `annotation/images/`、`annotation/versions/`、`annotation/meta/`（store 内部管理文件除外）或任何被 serve 的 `labels.tsv` 所在根。collect report 必须是 allow-root 内普通文件，大小 ≤ 50 MB、images 条目 ≤ 20000；候选源文件必须是普通文件且不在冻结 `images/` 内；超限或越界拒绝整次请求。`/api/thumb`、`/api/action` 继续只接受 labels.tsv 白名单内的 filename。
+- **认证与同源**：bootstrap URL 的 `?token=` 一次性有效（10 分钟过期），首次打开后 303 重定向到不带 token 的 `/` 并 `Set-Cookie: sieve_session=...; HttpOnly; SameSite=Strict; Path=/`；token 不复用于下次启动。`Authorization: Bearer` 继续供 CLI/测试使用。Host 必须精确等于 `127.0.0.1:<实际端口>` 或 `localhost:<实际端口>`；POST 的 Origin 若存在必须精确等于 `http://127.0.0.1:<实际端口>` 或 `http://localhost:<实际端口>`（修复当前按前缀匹配、会放行任意本地端口的问题）。Cookie 认证的 POST 必须带正确 `X-CSRF-Token`；Bearer POST 免 CSRF。CSP 改为每次页面生成 script nonce，去掉 `script-src 'unsafe-inline'`，保留 `default-src 'self'`、`img-src 'self' data:`、`nosniff`、`no-referrer`、`Cache-Control: no-store`。
+- **冻结目录边界**：`annotation/` 下只允许改 `labels.tsv`、写 `meta/` 内部状态、通过 `sieve collect` append 到 `images/`、通过 `export-validation` 新建 `versions/<version>/`。`versions/` 是只读导出快照，不作为可 serve 工作区；`triage serve annotation` 与 `conflicts` 忽略 `versions/` 和 `reports/` 中的副本图片。
+- **CLI 约定**：写操作默认 dry-run，`--yes` 执行；非法参数退出 2，状态冲突 409 等价退出，错误信息为中文并带机器可读 `code`（JSON 场景）。新增子命令与选项都写进 `--help`，旧 `triage import REPORT` 行为不变。
 
 ### 1. 旧 `待筛选_<timestamp>` 桶接管导入
 
-- `sieve triage import --source-buckets DIR --workdir triage/ [--copy|--move] [--dry-run|--yes]`：读取 `reject/`、`review/`、可选 `mapping.tsv`；把文件放入 `triage/{keep,review,reject}/`，默认 copy、默认 dry-run，`--yes` 执行。
-- 映射来源：`mapping.tsv` 的 source/target/verdict/dimensions/codes/reasons 写入 `triage/import-log.jsonl`（不污染 `labels.tsv` 的 note）；`sieve_verdict` 保留，`label` 留空，`split=work-<name>`。
-- 去重/冲突：按 SHA-256 跳过已存在；同名不同 sha 用 `<stem>-<sha8>`；缺失/损坏文件跳过并列预览；重名冲突不覆盖；导入动作写 `actions.jsonl`（type=import）。
-- `mapping.tsv` 解析：同一 target 有多行时合并 dimensions/codes/reasons；mapping 缺失或损坏时按桶名 `review/reject` 推断 `sieve_verdict` 并记录告警；支持 GB18030/UTF-8 与 CRLF；空目录/缺失文件列预览。
-- 安全：先 dry-run 预览所有计划项与冲突，再 `--yes`；`--move` 中途失败写失败 action 并按 WAL 对账；不覆盖已有目标；导入日志包含源桶路径、mapping 来源、原 verdict、hash。
-- 多个旧桶按目录名 `待筛选_<timestamp>` 排序；`--latest` 只取最新一个。
+- 扩展现有 `sieve triage import`：`REPORT` 位置参数改为可选，与 `--source-buckets DIR` 互斥（同时给或都不给退出 2）。`--workdir DIR [--move|--copy] [--yes] [--latest]`；默认 copy + dry-run。
+- 源目录读取 `reject/`、`review/`（旧桶没有 keep）；目录名按 `待筛选_<timestamp>` 解析，`--latest` 只取最新一个，否则按目录名升序全部处理。以桶内实际文件为准，`mapping.tsv` 只提供元数据。
+- `mapping.tsv` 匹配：解析 `source/target/verdict/dimensions/codes/reasons`，按 `target` 相对批目录路径后缀匹配，再用 filename 兜底；同一文件多行时合并 dimensions/codes/reasons；缺失或损坏时按桶名推断 `verdict`（`review`/`reject`）并记告警；兼容 UTF-8、UTF-8 BOM、GB18030、CRLF；忽略 `Zone.Identifier` 与隐藏临时文件。
+- 计划项写入 `triage/import-log.jsonl`：源桶路径、mapping 来源、源文件、目标路径、原 verdict、dimensions/codes/reasons、sha256、动作结果；不把 verdict/reasons 写进 `labels.tsv` 的 note。新行：`label=""`、`source=absorb-<bucket-name>`、`location=<bucket>/<filename>`、`split=work-<workdir 目录名>`、`sieve_verdict` 取 mapping/推断值、`sha256` 计算。
+- 去重与命名：按 SHA-256 跳过工作区已存在的图片并列预览；同名不同 sha 用 `<stem>-<sha8><suffix>`；缺失/损坏/无法解码文件跳过并标注原因；任何情况下不覆盖已有目标文件。
+- 执行：`--yes` 前完成全部预检；单个文件失败（复制/移动错误）写入 failed action，其余项继续并按 WAL 对账，输出失败清单。导入动作写 `actions.jsonl`（`type=import`，含 copy/move 与每项 source/target）并支持统一 undo（见第 0 节）。
 
 ### 2. `triage export-validation` 生成新版本验证集
 
-- `sieve triage export-validation ROOT --name <version> [--splits baseline-161,pool] [--require-binary] [--copy-images] [--dry-run|--yes]`。
-- 输出新目录 `annotation/versions/<version>/`，包含 `labels.tsv`（保留原 split/source/location/sha256）、`README.md`（版本说明、纳入 split、样本数、good/bad/review、生成时间、源 labels 版本哈希）；默认只引用 `annotation/images/` 并校验每个文件存在且 sha256 匹配，`--copy-images` 才复制成独立冻结版本。
-- 安全检查：版本已存在则拒绝覆盖；`--require-binary` 排除 review / 空白标签；缺文件或 sha 不符直接失败并列出；不修改 `baseline-161` 的 labels/images。
-- 默认 `--dry-run`，`--yes` 才写目录；版本目录写入 `manifest.json`（version、created_at、源 labels 的 revision/sha256、纳入 split、样本统计、逐文件 sha256、是否 copy_images）与 `annotation/versions/index.tsv`；`--copy-images` 前检查磁盘空间并写清单；已有版本名拒绝覆盖。
-- `annotation/versions/*/images/` 加入 `.gitignore`；T10/T11 接受 `--labels annotation/versions/<version>/labels.tsv` 作为新验证集版本并读取 manifest 校验；旧 `annotation/labels.tsv` 保持 baseline。
+- 命令：`sieve triage export-validation ROOT --name <version> [--labels PATH] [--splits baseline-161] [--require-binary] [--copy-images] [--yes]`。`ROOT` 为 annotation 根，默认 `--labels ROOT/labels.tsv`；`<version>` 必须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`，拒绝路径分隔符、`.`、`..` 与越界。
+- 默认 `splits=baseline-161`，避免误纳入未标注 pool；`--splits` 支持逗号分隔；`--require-binary` 只保留 `good`/`bad` 且过滤 `review` 与空白标签；`--copy-images` 才复制图片，否则只引用 `ROOT/images/` 并校验。所有 row 先校验 filename 唯一、文件存在、sha256 与 `sha256` 列一致，任一失败列出全部问题并失败退出，不写半成品。
+- 输出 `ROOT/versions/<version>/`：`labels.tsv`（保留原列与 split/source/sha/sieve_verdict；引用模式保留原 location；`--copy-images` 改为版本相对 `images/<filename>`）、`README.md`（版本、纳入 split、样本统计 good/bad/review、生成时间、源 labels revision 与 sha256）、`manifest.json`（version、created_at、source labels 路径/revision/sha256、splits、require_binary、copy_images、counts、`files: {filename: {path, sha256, size}}`、工具版本）。manifest 是下游定位文件的权威来源。
+- 写入：检查版本目录不存在（存在即拒绝，不覆盖）；`--copy-images` 先按总大小 + 10% 余量检查磁盘空间；写临时目录完成后原子 rename 为正式目录；追加 `ROOT/versions/index.tsv`（version、created_at、splits、total、good、bad、review、copy_images、labels_sha256）。`annotation/versions/*/images/` 与临时目录写入 `.gitignore`。
+- 下游：T10/T11 的 `--labels` 可指向 `annotation/versions/<version>/labels.tsv`；若同目录有 manifest，读取并重算校验文件 sha（`--copy-images` 时），不匹配失败；无 manifest 时按旧行为读取。baseline `annotation/labels.tsv` 与 `images/` 不被修改。
 
 ### 3. UI 批量多选
 
-- 每张卡片加 checkbox；支持本页全选、Shift 连选、跨分页保留已选（`Set<filename>`）；固定操作条显示“已选 N 张”及 `G good / U review / B bad`、`→ keep / → review / → reject`、清空选择。
-- `POST /api/action` 已支持 `filenames` 数组，批量仍是一笔 `batch_id` 事务和整批 undo；>10 张或任何移动类操作先弹确认，列出数量、目标与冻结状态；annotation 冻结时移动按钮禁用且后端 403。
-- 筛选/搜索/翻页不清空已选；执行后清空选择并刷新；快捷键 `G/B/U` 有批量选择时作用于选中集，否则作用于当前焦点/首张；`Z` 仍撤销最近一批。
-- 选择以 `(filename, sha256)` 记录，刷新后自动剔除已不存在/已移动项；提供“全选当前筛选结果（N 张）”但二次确认并显示数量；批量操作接口返回每项成功/失败（如 hash drift/缺失）与 batch 结果，失败原因在 UI 列表展示，不吞错；选择区显示当前页已选/总选中、支持清空与反选。
-- 批量移动/标注若含冻结目录、缺文件或 hash 变化，提交前预检并拒绝整批（不留半搬状态）；批量备注编辑只对选中项写同一 note，默认不覆盖已有不同 note，需二次确认。
+- 卡片增加 checkbox；支持本页全选、Shift 连选、跨分页保留选择。选择以 `(filename, sha256)` 存入 `Map`；刷新后剔除已不存在或 sha 已变化的项并显示“已失效 N 张”。提供“全选当前筛选结果”，先通过 `/api/items?ids_only=1&...` 拉取全部匹配项（上限 5000，超过要求缩小筛选），二次确认显示数量。
+- 固定操作条显示“本页已选 / 总选中 N 张”、`G good / U review / B bad`、`→ keep / → review / → reject`、清空、反选；annotation 冻结时所有移动按钮禁用，后端仍 403 兜底。>10 张或任何移动/批量备注操作弹确认，列出数量、目标、冻结状态与失效项。
+- `POST /api/action` 后端在写锁内先整批预检：filename 存在、文件存在、无 hash drift、冻结目录禁止 move、目标桶合法、目标路径不冲突；任一失败整批拒绝并在响应 `items` 中返回每项原因，不产生部分移动/部分标签。成功后单 `batch_id` 事务、整批 undo。批量备注只写同一 note；若选中项已有不同非空 note，默认拒绝，需 `overwrite_notes=true` 二次确认。
+- 筛选/搜索/翻页不清空选择；执行后清空选择并刷新。快捷键 `G/B/U` 有选中时作用于选中集，否则作用于当前焦点项或首项；`Z` 撤销最近一批。当前页渲染保持分批，避免大筛选一次渲染全部卡片。
 
 ### 4. 冲突解决动作
 
-- `GET /api/conflicts` 返回带 `id`、`type`、`filename`、`detail` 的结构；`POST /api/conflicts/resolve` `{conflict_id, resolution, confirm:true}`，所有解决动作写 `actions.jsonl`（type=conflict_resolve），先校验 revision，不静默修复。
-- 按类型的解决动作：
-  - `missing_file`：`remove_label_to_backup`（先备份 labels，再把行移入 `meta/orphan-rows.tsv`）、`ignore`。
-  - `unknown_file`：`add_blank_label`（split=pool 或 work-<name>，sha256 计算）、`ignore`。
-  - `sha_changed`：`accept_new_sha`（保留 label，更新 sha256）、`ignore`。
-  - `label_dir_mismatch`：`trust_dir`（label 按 bucket 映射）、`trust_label`（移动文件到 label 对应 bucket）、`ignore`。
-  - `orphan_action`：`mark_failed` / `mark_committed`（仅在文件状态一致时允许）/ `ignore`。
-  - `duplicate_filename`：`keep_first`（备份重复行到 meta）或 `ignore`；`external_edit` 只通过重载/409 处理，不落冲突列表。
-- conflict id 稳定生成：`sha1(type|filename|sha256|bucket|detail)` 前 12 位，同一状态刷新后 id 不变；`ignored-conflicts.json` 以 id + 当前 revision/sha 为键，文件状态变化后忽略自动失效并重新显示；默认过滤 ignored，`--show-ignored` / UI 开关显示。
-- 解决动作全部走同一事务，写 `actions.jsonl`（type=`conflict_resolve`，含 resolution/conflict_id/old/new）并支持 undo（`remove_label_to_backup` 的行移入 `meta/orphan-rows.tsv` 而不是删除）；只读 annotation 的 `trust_label` 禁用，只允许改标签/忽略；解决前校验 revision，失败返回 409 并提示重载。
-- UI 冲突卡片提供对应按钮和二次确认（显示将改哪一行/哪个文件）；CLI `triage conflicts --resolve <id> <action>` 与 `--show-ignored`。
-- 每个解决动作仍遵守冻结规则：annotation 不移动图片（`trust_label` 在冻结目录禁用，改为忽略或只改标签）。
+- `GET /api/conflicts` 返回 `{id, type, filename, sha256, bucket, detail, options, ignored}`；`POST /api/conflicts/resolve {conflict_id, resolution, revision, confirm:true}`；CLI `triage conflicts ROOT [--show-ignored] [--resolve ID RESOLUTION --yes]`。冲突检测在锁内完成；文件 sha 校验按 `(path, mtime, size)` 做内存缓存并按 labels revision 失效。
+- **ID 与忽略**：`id = sha1(canonical_json({type, filename, sha256, bucket, detail}))[:12]`，只包含该冲突自身事实。无关行的标签编辑不会改变 id；该冲突涉及的文件/标签/桶状态变化后 id 变化。`ignored-conflicts.json` 只按 id 记录（含 type、filename、sha、reason、created_at），不绑定全局 revision，因此不会被无关编辑清空；id 变化时旧忽略项自动失效并重新显示，后台可清理失效项。默认过滤 ignored，`--show-ignored` / UI 开关显示。
+- 解决动作表（均在同一事务写 `actions.jsonl` 的 `conflict_resolve`，保存 inverse 供 undo；`revision` 不匹配返回 409 且不修改）：
+
+| 类型 | 动作 | 行为 |
+| --- | --- | --- |
+| `missing_file` | `remove_label_to_backup` | 备份 labels，把行（含原行序）移入 `meta/orphan-rows.tsv`；undo 按原行序恢复 |
+| `missing_file` | `ignore` | 写 ignored 记录 |
+| `unknown_file` | `add_blank_label` | 计算 sha，追加空白行；annotation 用 `split=pool`、`source=unknown-file`，工作区用 `split=work-<name>`；undo 移除该行 |
+| `unknown_file` | `ignore` | 写 ignored 记录 |
+| `sha_changed` | `accept_new_sha` | 只更新该行 sha256，保留 label/note；undo 恢复旧 sha |
+| `sha_changed` | `ignore` | 写 ignored 记录 |
+| `label_dir_mismatch` | `trust_dir` | 仅工作区：label 按 bucket 映射（keep→good、reject→bad、review→review），保留原 note；undo 恢复 |
+| `label_dir_mismatch` | `trust_label` | 仅非冻结工作区：按 label 移动文件到对应 bucket（空/review→review）；目标冲突则拒绝；冻结 annotation 不提供该选项 |
+| `orphan_action` | `mark_failed` / `mark_committed` | 仅当该 action 的所有项都分别处于动作前/动作后状态时允许；否则只提供 `rollback` 或 `ignore` |
+| `orphan_action` | `rollback` | 将已移动文件按 sha 校验移回原位置且目标不冲突，然后标 failed；undo 重新应用原动作需重新校验 |
+| `duplicate_filename` | `keep_first` | 按行序保留第一条，其余重复行备份到 `meta/duplicate-rows-<batch>.tsv` 后移除；undo 恢复 |
+| 任意 | `ignore` | 写 ignored 记录；undo 删除该 ignore |
+
+- `external_edit` 不出现在冲突列表，只通过 409 + 重载处理。`add_blank_label`/`accept_new_sha`/`trust_dir` 属于标签修改，冻结 annotation 允许；任何移动文件的解决动作在冻结目录禁用。UI 冲突卡片按 `options` 渲染按钮，二次确认显示将改动的行/文件，409 时提示重载。
 
 ### 5. UI 内触发扫描任务
 
-- 轻量 job 管理：`POST /api/jobs/scan` `{root, out?, config?}` 后台线程运行现有 `run_pipeline`/`write_report`，带进度回调；`GET /api/jobs/<id>` 返回 `status(queued|running|done|failed|cancelled), done/total, current, out_dir, report_path, error`；`POST /api/jobs/<id>/cancel` 在下一张前停止。
-- 安全：目录必须在 `serve` 启动参数 `--allow-root`（可多次）或默认允许的根下；`-o` 不能位于被扫描根内；job id 不可猜测（uuid）；同一时间最多 1 个扫描任务，后续排队；任务状态持久化到 `annotation/meta/jobs/<id>.json`，服务重启后仍可查看结果。
-- allowed roots：`serve --allow-root PATH` 可重复，默认仅当前工作目录；scan 的 root、out、config 路径都必须落在 allow-root 内，否则 403；`out` 默认 `triage-out/<job_id>`（在允许根下自动创建，禁止位于扫描源目录内）；拒绝符号链接逃逸与路径穿越。
-- 任务队列：同一时间只执行 1 个扫描（其余 queued）；`cancel` 在当前图片完成后停止；服务重启时把残留 running/queued 标为 `interrupted`；`meta/jobs/` 每个 job 单独 JSON，最多保留最近 50 条并提供清理选项；重复提交相同 root/out/config 的 running 任务返回已有 job id（幂等）。
-- UI “候选采集”页增加目录/输出/配置选择、启动按钮、进度条（每 500ms 轮询 job，页面刷新后按 job id 恢复）、完成后“用此报告预览采集”按钮；错误显示中文与等价退出码。T12 只做 scan 的最小参数（目录/输出/可选 `sieve.toml`）；完整 scan 选项与任务历史归 T13。
+- job 存于 `<served root>/meta/jobs/<job_id>.json`（uuid4 hex），写入原子替换；记录 id、status（`queued|running|done|failed|cancelled|interrupted`）、created/started/finished、root/out/config 的 resolved 路径、allow_roots 快照、done/total/current、out_dir、report_path、error_code/error_message、cancel_requested；最多保留最近 50 个终态 job，启动时可清理更旧记录。
+- 队列：服务启动时创建单 worker 线程与 FIFO 队列，同一时间只跑 1 个 scan，其余 queued。相同 `(root, out, config)` 已在 queued/running 时幂等返回已有 job id。`cancel` 置位事件，在下一张图片开始前停止并标 cancelled，不写最终 report（out 目录保留 partial 并在结果中说明）。服务重启时残留 running/queued 一律标 `interrupted`，不自动重跑。
+- 管道扩展：`run_pipeline` 增加向后兼容的可选 `progress` 与 `should_cancel` 回调；scan job 用回调更新 JSON（节流到每张或每 250ms）并检查取消。T12 只暴露最小参数 `{root, out?, config?}`，其它 scan 选项归 T13。
+- 路径与安全：`root/out/config` 均需通过第 0 节 allow-root 校验；`root` 必须是目录；`out` 默认 `<cwd>/triage-out/<job_id>`，若不在 allow-root 内则用第一个 allow-root；`out` 不得位于 `root` 内、不得位于冻结 `annotation/` 内（含 `images/`、`versions/`、`meta/`），否则 403。config 必须是 allow-root 内普通文件；拒绝符号链接逃逸。job 持久化不含 token。
+- API：`POST /api/jobs/scan`、`GET /api/jobs/<id>`、`POST /api/jobs/<id>/cancel`、`GET /api/jobs`。UI 候选采集页增加目录/输出/配置输入、启动、进度条（500ms 轮询，页面刷新用 localStorage 中 job id 恢复）、取消；完成后显示统计与“用此报告预览采集”按钮，把 `report_path` 带入 collect 预览；错误显示中文与等价退出码。
 
-### 6. WAL / 并发 / 崩溃测试补强
+### 6. 测试与性能补强
 
-- 模拟 intent 后崩溃：文件已移动但无 committed → `reconcile_actions` 补 committed；文件未动 → 补 failed；部分移动 → `orphan_action` 冲突；每条 action 只处理一次。
-- 失败回滚：collect 中途失败清理 `.part` 并记录 `.failed` 隔离；HTTP 请求体过大/非法 JSON/外部改表 409/双请求乐观并发/缩略图缓存并发/ISO 编码与损坏图等边界测试。
-- 性能与保留：`/api/items` 与 report index 按 labels revision/report mtime 做内存缓存并返回 `ETag`/支持 `If-None-Match`；缩略图缓存支持 `--thumb-cache-max-mb` 清理旧文件；`meta/backups/` 保留最近 N 份（默认 20）自动清理旧备份；测试覆盖缓存失效、备份保留、路径含空格/中文/大小写差异。
-- 数据一致性补测：冲突 resolve 的 undo、ignored 自动失效、export-validation manifest 校验、导入 mapping 多行合并与缺失 mapping 推断、scan job cancel/重启 interrupted、幂等提交、allowed-root 拒绝。
+- 新增测试按模块组织：`tests/test_triage.py`（core 补充）、`tests/test_triage_import.py`、`tests/test_triage_jobs.py`、`tests/test_triage_server.py`（扩展）。全部使用 Pillow 合成夹具，不依赖真实语料、模型、浏览器或外网；用线程 + Event 测试并发，不用固定 sleep 赌时序。
+- WAL/崩溃：intent 后文件已移动无 committed 时 reconcile 补 committed；文件未动补 failed；部分移动产生 `orphan_action`；reconcile 幂等；`mark_failed`/`mark_committed`/`rollback` 前置条件；每条 action 只处理一次。
+- 锁与并发：两个线程/两个 store 用同一 `expected_revision` 并发 label，恰好一个成功另一个 409；外部改 labels 后提交 409；并发 append actions 不丢行；双请求同时 undo 只有一次成功；缩略图缓存并发生成不产生损坏文件。
+- 导入：mapping 多行合并与缺失 mapping 推断、GB18030/BOM/CRLF、Zone.Identifier 忽略、SHA 去重、同名不同 sha 命名、损坏图跳过、copy/move 执行与失败的 WAL、undo 隔离/移回、dry-run 不落盘。
+- export-validation：manifest 与 index 生成、`--require-binary`、`--copy-images` 路径改写与 sha 校验、dry-run 不写、已有版本拒绝、缺文件/sha 不符列出、版本名非法拒绝、下游 manifest 校验失败。
+- 冲突：每种 resolution 与 undo；ignore 在无关编辑后仍有效、在该冲突状态变化后失效；冻结目录 `trust_label` 不可用；409 revision；duplicate/orphan 行归档与恢复。
+- 服务与安全：错误端口 Host/Origin 拒绝；bootstrap token 只能成功一次并 303 清除 URL token；cookie 无 CSRF 拒绝；CSP 无 unsafe-inline script；请求体过大 413、非法 JSON 400；collect report/候选源越界与符号链接逃逸 403、超限拒绝；`ETag`/`If-None-Match` 304 与 revision/report mtime 缓存失效；路径含空格、中文、大小写差异。
+- job：排队/幂等/取消/重启标 interrupted/保留上限；allow-root 越界、out 位于扫描源或 annotation 均拒绝；假 pipeline 注入回调测试进度与取消。
+- 保留策略：`meta/backups/` 默认保留最近 20 份（测试注入较小值），超限清理最旧；缩略图缓存支持 `--thumb-cache-max-mb`（默认 200）按 mtime 驱逐，未引用/损坏图返回友好错误。`/api/items` 与 report index 按 revision/mtime/size 做有界内存缓存并加锁。
 
 ### 7. `control-ui` 实测
 
-- 启动临时 annotation 副本或测试工作区（含固定小报告/冲突/候选），用 `control-ui` 技能在真实浏览器走：筛选、单张标注、备注、批量选择/全选、批量 G/B/U、review→reject 移动、整批 undo、collect 预览/确认/撤销、冲突页/解决动作/忽略、扫描任务进度/取消/恢复查看、只读拒绝；每条场景保存截图 `.omo/evidence/t12-live-<scenario>.png` 与 pass/fail 记录；若本机缺浏览器或技能不可用，明确记录跳过原因，不伪造截图。默认 pytest 仍不依赖浏览器与外网。
+- 用临时工作区加固定小夹具（合成图片、小 report、预置缺失/未知/sha 变化/目录不一致冲突），启动 `sieve triage serve`，用 `control-ui` 在真实浏览器走：筛选/搜索/分页、单张 G/B/U、备注、批量选择与 Shift 连选、全选当前筛选、批量标注、review→reject 与 keep→reject 移动、整批 undo、collect 预览/确认/撤销、冲突解决与忽略（含 409 重载提示）、scan job 启动/进度/取消/刷新恢复、只读移动拒绝、键盘 G/B/U/Z。
+- 每个场景保存截图 `.omo/evidence/t12-live-<scenario>.png`，并写 `.omo/evidence/t12-live-report.md`：场景、预期、实际、pass/fail、浏览器控制台报错、服务端日志摘要。本机缺浏览器或技能不可用时明确记录跳过原因，不伪造截图或结果。默认 pytest 仍不依赖浏览器与外网。
 
 ## T13：CLI 全功能 UI 覆盖（已登记，待开始）
 
