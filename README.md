@@ -216,8 +216,8 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 # 迁移现有 annotation/labels.tsv：补 split/sha256，写 schema 与备份
 sieve triage migrate-annotation annotation --yes
 
-# 启动本地工作台（只绑定 127.0.0.1，随机端口 + token URL）
-sieve triage serve annotation
+# 启动本地工作台（只绑定 127.0.0.1，一次性 bootstrap URL + session cookie）
+sieve triage serve annotation --allow-root /path/to/scan-dir --allow-root /path/to/reports
 
 # 从 report 预览/采集候选到 annotation/images/（默认 dry-run）
 sieve collect out/report.json --to annotation --count 30 --strategy boundary
@@ -225,25 +225,36 @@ sieve collect out/report.json --to annotation --count 30 --strategy boundary --y
 sieve collect --undo --batch <batch-id> --to annotation --yes
 
 # 普通工作区三桶导入/互移（默认 dry-run，加 --yes 执行）
-sieve triage import out/report.json --workdir triage/ --copy
+sieve triage import out/report.json --workdir triage/
+sieve triage import --source-buckets "待筛选_20261226_003318" --workdir triage/ --latest
 sieve triage move triage/ --to reject a.png b.png --yes
 sieve triage label annotation a.png --label good --note "配色合适"
 sieve triage conflicts annotation
+sieve triage conflicts annotation --resolve <conflict-id> remove_label_to_backup --yes
+sieve triage conflicts annotation --show-ignored
 sieve triage export-labels annotation -o labels.tsv
 sieve triage import-labels annotation labels.tsv
 sieve triage undo annotation
+
+# 生成新验证集版本（默认 dry-run；--copy-images 才复制独立副本）
+sieve triage export-validation annotation --name v2 --splits baseline-161 --require-binary
+sieve triage export-validation annotation --name v2 --splits baseline-161,pool --copy-images --yes
+sieve triage verify-validation annotation/versions/v2
 ```
 
-- `annotation/` 是唯一冻结目录：`annotation/images/` 已有图片不可移动、改名、删除或覆盖；只允许改 `annotation/labels.tsv`（写前备份、原子写入、If-Match 乐观并发）或通过 append-only `sieve collect` 追加候选。
-- 普通 `triage/` 工作区可自由移动三桶，移动/整批 undo 写入 `actions.jsonl`；主指标仍以 `annotation/labels.tsv` 为准。
+- `annotation/` 是唯一冻结目录：`annotation/images/` 已有图片不可移动、改名、删除或覆盖；只允许改 `annotation/labels.tsv`（写前备份、原子写入、If-Match 乐观并发）、写 `meta/` 内部状态、通过 append-only `sieve collect` 追加候选，或通过 `export-validation` 生成 `annotation/versions/<version>/` 只读快照。
+- 普通 `triage/` 工作区可自由移动三桶，移动/导入/冲突解决/整批 undo 写入 `actions.jsonl`；主指标仍以 `annotation/labels.tsv` 为准。
 - `sieve collect` 默认 dry-run；复制前按 SHA-256 去重、检查 `--max-bytes` / 磁盘空间、同名不同 sha 用 `<stem>-<sha8>.png`；新行写 `split=pool`、`source=pool-<batch>`；撤销批次只移动到 `annotation/meta/collect-undo/<batch>/`，不删除文件。
-- 工作台 API 需要 token / Host 校验 / Origin / CSRF；响应带 CSP、nosniff、no-referrer；缩略图按需缓存，不内嵌 base64。
+- 工作台 API 需要一次性 bootstrap token / session cookie 或 Bearer；Host/Origin 精确匹配本地端口，Cookie POST 需要 `X-CSRF-Token`；响应带 CSP script nonce、nosniff、no-referrer；`serve --allow-root` 限制 API 可访问路径，默认包含被 serve 的目录与启动 cwd；缩略图按需缓存，不内嵌 base64。
 - 标注文件读取兼容 UTF-8 / UTF-8 BOM / GB18030 / CRLF；`reviwe` 自动归一化，忽略 `Zone.Identifier`。
+- 工作台支持批量选择、冲突解决/忽略、页面内触发 scan job（单 worker 队列、可取消、重启标 interrupted）；`--allow-root` 外路径、符号链接逃逸、冻结目录写路径均被拒绝。
+- 旧桶通过 `sieve triage import --source-buckets DIR --workdir DIR [--latest]` 接管；mapping 元数据写 `import-log.jsonl`，不改 note；copy 导入撤销时副本隔离到 `.triage-undo/<batch>/`。
+- `annotation/versions/<version>/` 是只读导出快照：`manifest.json` 记录逐文件 sha 与源 labels revision，`labels.tsv` 与 `README.md` 一并生成；`versions/*/images/` 不进 git。
 
 ## 测试
 
 ```bash
-python3 -m pytest            # 97 个默认测试，离线、不依赖模型
+python3 -m pytest            # 120 个默认测试，离线、不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fetch 模型）
 ```
 
@@ -253,5 +264,5 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fet
 
 - 实施计划与调研证据：`.omo/plans/pattern-sieve.md`、`.omo/evidence/`
 - 标注目录与说明：`annotation/README.md`、`annotation/labels.tsv`、`annotation/docs/`
-- 工作台与候选采集（T12，已实现）、CLI 全功能 UI 覆盖（T13，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T12 / T13 章节
+- 工作台与候选采集（T12，含剩余增强已实现；真实浏览器 control-ui 因本机无浏览器跳过，见 `.omo/evidence/t12-live-report.md`）、CLI 全功能 UI 覆盖（T13，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T12 / T13 章节
 - 二期模型清单与待补验证样本：`.omo/evidence/pending-inputs.md`

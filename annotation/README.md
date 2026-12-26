@@ -49,3 +49,4 @@ annotation/
 - T11 提示词优化：按人工 good / bad 率分析提示词字段、短语与模板；见 `.omo/plans/pattern-sieve.md` 的 T11。
 - 所有改动前后的指标记录在 `.omo/evidence/calibration.md`；不要把真实语料或本目录图片放进单元测试。
 - `sieve triage` 审阅台与 `sieve collect` 候选采集（T12）已实现：`sieve triage serve annotation` 打开工作台；`sieve collect` 默认 dry-run，`--yes` 才复制并追加 `split=pool` 空白行；新候选只能走 append-only `sieve collect`，已有图片保持只读。
+- 新验证集版本通过 `sieve triage export-validation annotation --name <version> ...` 生成到 `annotation/versions/<version>/`，含 `labels.tsv`、`README.md`、`manifest.json`；`versions/` 是只读导出快照，不是可编辑工作区。运行期状态（`meta/backups/`、`meta/jobs/`、`meta/collect-undo/`、`meta/orphan-rows.tsv`、`meta/duplicate-rows-*.tsv`、`meta/ignored-conflicts.json`）不进 git。

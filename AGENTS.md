@@ -34,7 +34,8 @@ src/pattern_sieve/
 │   └── semantic.py      # 可选：CLIP 图文相似度、LAION 美学分、实验性 OCR（默认关）
 ├── report.py            # report.json / report.tsv / 自包含 review.html
 ├── mover.py             # apply 计划、SHA-256 校验、shutil.move、mapping.tsv
-├── triage.py            # T12：annotation 迁移/标签/三桶移动/undo/冲突/collect/import/export
+├── triage.py            # T12：annotation 迁移/标签/三桶移动/undo/冲突/collect/import/export-validation
+├── triage_jobs.py       # T12：本地扫描 job 队列、cancel、持久化与重启 interrupted
 └── triage_server.py     # T12：本地 127.0.0.1 工作台 HTTP API + 原生 HTML/JS
 ```
 
@@ -56,18 +57,23 @@ src/pattern_sieve/
 ## 测试
 
 ```bash
-python3 -m pytest            # 82 默认测试，离线不依赖模型
-python3 -m pytest -m ml      # 7 个真实模型推理 / OCR 测试（需先 fetch 模型）
+python3 -m pytest            # 120 默认测试，离线不依赖模型
+python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fetch 模型）
 ```
 
-夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 105 个测试（97 默认 + 8 ml）。
+夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 128 个测试（120 默认 + 8 ml）。
 
 ## T12 约定
 
 - `annotation/` 是唯一冻结目录：`annotation/images/` 已有图片只读，标签 `annotation/labels.tsv`（列含 `split`, `sha256`）可改但写前备份、原子写、If-Match 乐观并发；新候选只允许 append-only `sieve collect`。
 - 普通 `triage/` 工作区三桶 `keep/review/reject` 可移动，移动/整批 undo 写 `actions.jsonl`；不删除文件。
 - `sieve collect` 默认 dry-run；`--yes` 才复制；撤销只把副本移到 `annotation/meta/collect-undo/<batch>/` 并移除行。
-- `triage_server` 仅绑定 127.0.0.1，Host/Origin/CSRF/token/路径白名单/CSP 等安全头必须保留；缩略图按需缓存，不内嵌 base64。
+- `triage_server` 仅绑定 127.0.0.1；一次性 bootstrap token（303 换 cookie）、Bearer、精确 Host/Origin、Cookie POST CSRF、CSP script nonce、nosniff/no-referrer、`--allow-root` 路径白名单与符号链接逃逸检查必须保留；缩略图按需缓存，不内嵌 base64。
+- 写操作统一用 `TriageStore.lock()`（进程内 RLock + 跨进程 flock 覆盖完整 read-check-write）；`labels.tsv` 写前备份、默认保留最近 20 份、原子替换。统一 undo 栈覆盖 label/move/import/conflict_resolve，已撤销动作不重复撤销；collect 撤销仍按批次独立。
+- 冲突有稳定 ID；ignore 只绑定冲突自身事实，不随无关 labels 编辑失效；解决动作写 `conflict_resolve` 并支持 undo；压缩/归档行写 `meta/orphan-rows.tsv`、`meta/duplicate-rows-<batch>.tsv`，不删除。
+- `sieve triage export-validation` 生成 `annotation/versions/<version>/`（labels/README/manifest/index），`manifest.json` 是下游权威来源；`versions/*/images/` 进 `.gitignore`。
+- `triage import --source-buckets` 默认 copy + dry-run；mapping 元数据写 `import-log.jsonl` 不污染 note；copy 导入撤销隔离到 `.triage-undo/<batch>/`。
+- 扫描 job 存 `<served root>/meta/jobs/<id>.json`；单 worker 队列、幂等提交、cancel 下一张前停止、重启把 queued/running 标 interrupted；out 不得在被扫描目录或冻结 annotation 内。
 - `sieve.toml` 的 `clip_affects_verdict` / `ocr_affects_verdict` / `aesthetic_fail_threshold` 可能由用户本地调整；不要把用户未提交配置改动当默认值覆盖。
 
 ## 计划与证据
