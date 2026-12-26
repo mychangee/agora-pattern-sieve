@@ -19,6 +19,9 @@ src/pattern_sieve/
 ├── model.py             # PromptMeta / PromptFields / Flag / DimensionResult / ImageRecord / Verdict
 ├── prompt_meta.py       # 连字符规范化 + 逗号切段 + PromptFields 解析
 ├── prompt_terms.py      # 版式 / 风格 / 母题 / 颜色词表数据
+├── labels.py            # 共享标签读取（编码/旧格式/reviwe/Zone.Identifier）
+├── prompt_analysis.py   # T11：prompt-report、Wilson/Newcombe、join、flag/特征/规则、compare
+├── prompt_variants.py   # T11：prompt-variants 变换表与 正向 || 反向 文件输出
 ├── palette_names.py     # 命名色 → sRGB / CIELAB，anchors_for_phrase
 ├── imgutil.py           # 统一缩到短边 512 / RGB / luma 数组
 ├── config.py            # DEFAULT_CONFIG 合并、TOML 校验、config_hash
@@ -57,11 +60,18 @@ src/pattern_sieve/
 ## 测试
 
 ```bash
-python3 -m pytest            # 128 默认测试，离线不依赖模型
+python3 -m pytest            # 136 默认测试，离线不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fetch 模型）
 ```
 
-夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 136 个测试（128 默认 + 8 ml）。
+夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 144 个测试（136 默认 + 8 ml）。
+
+## T11 约定
+
+- `sieve prompt-report` / `prompt-variants` / `compare` 共用 `labels.py`、`prompt_analysis.py`、`prompt_variants.py`；主指标是人工 good/bad，review 与空标签不参与二分类；flag 只做诊断并显式标记 flag 冲突。
+- 多 report 合并按 sha256 去重，join 优先 sha256 再 filename；sha 不一致、歧义、unmatched、no_prompt 必须列在 summary/excluded，不静默丢弃。
+- Wilson 95% CI；variants 表驱动固定五组、输出 `正向 || 反向` 与 manifest；输出目录非空默认拒绝，`--overwrite` 不删除未知文件；不自动生成图片、不调用远程 SD、不写 `annotation/`。
+- 真实数据探索证据在 `.omo/evidence/t11-prompt-analysis.md` 与 `.omo/evidence/t11-prompt-report/`；单元测试只用合成夹具。
 
 ## T12 约定
 

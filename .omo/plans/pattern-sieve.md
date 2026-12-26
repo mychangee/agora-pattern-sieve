@@ -10,7 +10,7 @@
 
 **Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1.5 天；T13 CLI 全功能 UI 覆盖另计约 1 到 1.5 天，需 T10/T11/T12 完成后开始）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4、T10 与 T12（含剩余增强）已完成并验证，136 个 pytest 通过（128 默认 + 8 ml）；T12 第 7 项真实浏览器验收已完成：WSL 内共享 Playwright 1.66.1 + Chromium headless，10/10 场景通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-*.png`；T11（提示词闭环优化）、T13（CLI 全功能 UI 覆盖）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4、T10 与 T12（含剩余增强）已完成并验证，144 个 pytest 通过（136 默认 + 8 ml）；T12 第 7 项真实浏览器验收已完成：WSL 内共享 Playwright 1.66.1 + Chromium headless，10/10 场景通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-*.png`；T11 已实现并完成真实基线探索分析（探索性证据见 `.omo/evidence/t11-prompt-analysis.md`），仍待用户受控生成批次验证；T13（CLI 全功能 UI 覆盖）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -377,7 +377,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   Acceptance criteria: 默认 `pytest` 全绿且不联网；缺依赖 / 缺模型 / 哈希不符 / embedding_dim 不匹配报中文错误 exit 2；`pytest -m ml` 在模型已缓存时通过；在 97 张 + 64 张 good 上产出相似度、选型对比、耗时与峰值内存；验证集报告 AUC / Spearman 与 bootstrap 95% CI，并附 1024-only 子集结果；11 张 pending 不计入二分类指标；CLIP 相似度实测 AUC 0.554（1024-only 0.436），`sd-portrait_165507825670` 0.2831、`sd-portrait_172946423827` 0.2569 不低于 good 中位 0.258，记录数值并只作 info；美学分 AUC 0.906（1024-only 0.878），阈值 4.5；batch=4 与单张分数一致（容差 1e-4）；长提示词截断、非正方形 / alpha 预处理、只读缓存、离线缓存、坏包清理、推理异常隔离、假 embedding 融合、GB18030 标签读取单测通过；报告记录 manifest 哈希、模型 ID、文本模式与 batch size；默认 `enabled=false` / `affects_verdict=false` 时不改 verdict；T11 可读取 semantic measures。
   QA scenarios: `sieve models list` 空缓存 → 提示先 fetch；`sieve models verify` 哈希不符 → 非零退出；下载中断 → 不留下半截模型；未装对应 extra 开启子项 → exit 2 中文提示；缓存目录只读 → 明确错误；`aesthetic_enabled=false` 不加载美学头；`ocr_enabled=false` 不加载 OCR；OCR 实验性默认开启时 flag 为 info 且不改 verdict；合成含文字图能被 OCR 检出；161 张 OCR 实验报告产出；`affects_verdict=false` 时 semantic flag 为 info 且不改 verdict；批次样本 < 10 时不做百分位告警；单张图片推理抛异常 → 该图 warn 但扫描继续；batch 4 与单张结果一致；重复运行一致；1024-only 子集与全量结论有差异时写入证据。
   Commit: Y | feat(semantic): add optional CLIP, aesthetic and OCR dimension
-- [ ] 11. （Phase 1.5，待开始）提示词闭环优化：分析报告、变体生成与前后对比
+- [x] 11. （Phase 1.5，2026-12-26 已实现）提示词闭环优化：分析报告、变体生成与前后对比
   What to do / Must NOT do: 新增 `prompt_analysis.py` 与 `sieve prompt-report`，读取 `report.json`、`annotation/labels.tsv` 或人工标注 TSV（支持 utf-8 / utf-8-sig / gb18030、CRLF；兼容 3 列旧格式与 6 列 validation 格式；`review` 待定不参与二分类、`reviwe` 归一化为 `review` 并忽略 `Zone.Identifier`）。以人工 good / bad 为主指标：按 `PromptFields` 字段 / 短语 / 模板统计 good 率、bad 率、样本量与 Wilson 95% CI，按 `source`（phase1-97 / image-dir）分层并标出“来源混杂 / 样本不足 < 5”；现有 flag 只作诊断，需额外报告 flag 与人工标签的冲突（如 `density_mismatch` 在 good 命中 74%、bad 55%，禁止把它当优化目标）。同时汇总各 label 的图像 measures 画像（edge_density、laplacian_var、saturation_mean、gradient_energy、content_coverage 等）供发现绝对密度 / 杂乱候选特征。新增 `sieve prompt-variants`，从词表 / spec 生成 baseline / 去掉 `repeating graphic pattern / repeatable / flat textile print / seamless repeat` / 否定约束移入负向 / 排除微密母题 / 保留高 good 率字段 等实验组，输出 `正向 || 反向` 格式与建议运行命令但不执行；变量文件名带组别方便后续合入标签。新增 `sieve compare`（或 `prompt-report --baseline`）对比两份 report 的 verdict 分布、标签 good 率（如提供）与 flag 变化。Must NOT 自动调用远程 SD 服务或本地生成图片；Must NOT 修改 `image-creator`；Must NOT 把真实语料或人工标注放进单元测试；Must NOT 依据单次统计自动删改用户词表，只输出候选文件；Must NOT 用 flag 命中率替代人工 good / bad 作为主指标。
   Parallelization: Phase 1.5，可在 T9 之后与 T10 并行 | Blocked by: T9 | Blocks: —
   Acceptance criteria: `python3 -m pytest` 新增分析 / 变体 / 对比测试全过且默认不联网；对现有 161 张验证集生成 `prompt-report.{md,tsv,json}`，含 good / bad 率、Wilson CI、source 分层、来源混杂 / 样本不足标记、flag 与标签冲突汇总；在 150 张二分类 + 11 张 pending 上口径正确；`prompt-variants` 生成文件符合 `正向 || 反向` 格式且包含针对高 bad 原因（密集 / 配色 / 杂乱）的变体；`compare` 对两份 report 给出 verdict、标签 good 率与 flag 比率变化；代码中无远程调用。
@@ -423,7 +423,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - **测试补充**：批处理钩子与 fallback、batch 与单张一致、长提示词截断、非正方形 / alpha 预处理、embedding_dim 不匹配、manifest 哈希不符、缓存目录只读、离线缓存、下载中断清理、推理异常隔离、假 embedding 融合逻辑、报告 semantic 元数据、GB18030/CRLF 标签与 `reviwe` 归一化、1024-only 子集统计；真实推理放 `pytest -m ml`；重复运行分数一致（容差 1e-4）。
 - **验收**：默认 `pytest` 不依赖网络与模型；缺依赖 / 缺模型 / 哈希不符 / embedding_dim 不匹配 / `ocr_enabled=true` 缺 `ocr` extra 报中文错误 exit 2 并给出修复提示；`pytest -m ml` 在模型已缓存时通过；对 97 + 64 张产出相似度、选型对比、耗时与峰值内存；验证集报告含 150 张二分类 AUC / Spearman、bootstrap 95% CI、1024-only 子集结果，11 张 pending 排除；CLIP 相似度实测 AUC 0.554（1024-only 0.436），`165507825670` 0.2831、`172946423827` 0.2569，不低于 good 中位 0.258，记录数值并只记 info；美学分 AUC 0.906（CI 0.852–0.957，1024-only 0.878）；合成含文字图 OCR 能检出，161 张 OCR 实验报告含命中数 / 片段 / 误报检查 / 耗时与峰值内存；默认 OCR flag 为 info 且不改 verdict；`sieve models list` 显示 OCR 模型状态；T11 可读取 semantic measures。
 
-## Phase 1.5 / T11：提示词闭环优化（待实现，约 1.5 到 2 天）
+## Phase 1.5 / T11：提示词闭环优化（2026-12-26 已实现）
 
 **定位**：分析 → 生成对比提示词 → 人工运行生成 → 再 scan → 前后对比。**边界**：T11 只做分析、生成提示词文件与报告对比；不自动调用远程 SD、不自动生成图片、不修改 `image-creator`、不新增模型/GPU 依赖；未来 `--run-generation` 只保留想法。**非目标**：因果结论、自动改提示词上线、替代人工标注。
 
@@ -475,7 +475,9 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   - 报告比较：样本数、verdict 比例及 Wilson CI、各维度/flag 命中率与差值（pp）、measures 中位数变化；维度集合不一致给 warning 并列出缺失维度。
   - 标签比较（两边都提供时）：good/bad 率、Wilson CI、差值及 95% Newcombe CI（`diff=p2-p1; low=diff-sqrt((p2-L2)^2+(U1-p1)^2); high=diff+sqrt((U2-p2)^2+(p1-L1)^2)`），reject 变化；只提供一边时显示单边标签并警告，不做差值。
   - JSON：`{schema_version, inputs, reports:{before,after,delta}, flags:[...], measures:[...], labels:{before,after,delta,ci_method}, warnings}`；TSV 列 `section,metric,before_n,before_value,after_n,after_value,delta,delta_ci_low,delta_ci_high,note`；MD 固定 before/after/delta 表。
-  - 输入校验：报告 `images` 缺失/为空、非法 JSON 报中文错误退出 2；两边都空仍输出表并警告。
+  - 输入校验：报告 `images` 缺失/为空、非法 JSON 报中文错误退出 2。
+
+**实现结果（2026-12-26）**：已落地 `labels.py`（T12 共用并回归通过）、`prompt_analysis.py`、`prompt_variants.py`、CLI 三个命令与 `tests/test_prompt_t11.py`；真实数据 161 行全部 join（good65/bad85/review11），复现 `density_mismatch` good 48/65 vs bad 47/85 与 `content_coverage` 低分离度；探索结果写入 `.omo/evidence/t11-prompt-report/` 与 `.omo/evidence/t11-prompt-analysis.md`，无标签 compare demo 在 `.omo/evidence/t11-compare-demo/`。真实变体批次仍需用户生成与标注后验证。
 
 **实现结构**：新增 `src/pattern_sieve/labels.py`（共享标签读取）、`prompt_analysis.py`（join、Wilson、分组统计、flag、特征、规则、比较）、`prompt_variants.py`（变换与文件写入）；`cli.py` 增加三个命令；只用标准库 + 现有 Pillow/numpy。`TriageStore.load_labels` 改为委托 `labels.py`，保持现有 T12 行为与测试完全不变。
 
@@ -855,7 +857,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - [x] `scan` 前后源目录文件列表与文件 SHA-256 完全一致；`-o` 指向源目录内部被拒绝。
 - [x] README 与 AGENTS.md 就位，命令可复制即用。
 - [x] （二期 T10，可选）`sieve models fetch / verify` 校验哈希并缓存模型（含 OCR 模型），下载中断不留半包；模型选型、文本模式、batch 与单张一致性、OCR 实验结果、耗时与峰值内存记录在 `calibration.md`；在 150 张二分类验证集上报告 AUC / Spearman、bootstrap 95% CI 与 1024-only 子集结果，11 张 pending 排除；CLIP 相似度实测弱只记 info，美学分校准 AUC 0.906 默认启用；`affects_verdict` 默认 false 即 info 不参与 verdict；单图推理异常不崩溃；默认安装与默认测试不受影响。
-- [ ] （T11，待开始）`sieve prompt-report` 在 161 张验证集上输出 good / bad 率、Wilson CI、source 分层与 flag 标签冲突；`sieve prompt-variants` 生成 `正向 || 反向` 实验文件但不自动生成图片或调用远程服务；`sieve compare` 支持标签口径的前后对比。
+- [x] （T11，2026-12-26 已实现）`sieve prompt-report` 在 161 张验证集上输出 good / bad 率、Wilson CI、source 分层与 flag 标签冲突；`sieve prompt-variants` 生成 `正向 || 反向` 实验文件但不自动生成图片或调用远程服务；`sieve compare` 支持标签口径的前后对比。
 - [x] （T12，已实现）`sieve collect` 默认 dry-run、`--yes` 只复制选中候选到 `annotation/images/` 并追加 `split=pool` 空白行、report 子集与 `collect-log.jsonl`，已有 161 基准不变；`sieve triage import` 可把 report 的 keep/review/reject 导入 `triage/{keep,review,reject}/`（dry-run 默认，--copy/--move，--yes）；工作台与 CLI 支持三桶任意互移（review→reject、review→keep、keep→reject）、整批 undo；`sieve triage serve` 本地 127.0.0.1 可用，支持仅标注/标注并移动/仅移动、标注重载、按需缩略图与只读拒绝；CLI 与 UI 共用状态文件。
 - [ ] （T13，待开始）所有 CLI 命令与选项在本地工作台有 UI 入口：scan、apply、models list/fetch/verify、prompt-report/prompt-variants/compare、collect、triage import/move/label/export/import/undo、version/help/config 诊断；CLI 与 UI 共用 service 与参数 schema，覆盖矩阵自动校验，危险动作确认与只读规则一致，默认测试离线可用。
 

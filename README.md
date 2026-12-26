@@ -252,10 +252,31 @@ sieve triage verify-validation annotation/versions/v2
 - 旧桶通过 `sieve triage import --source-buckets DIR --workdir DIR [--latest]` 接管；mapping 元数据写 `import-log.jsonl`，不改 note；copy 导入撤销时副本隔离到 `.triage-undo/<batch>/`。
 - `annotation/versions/<version>/` 是只读导出快照：`manifest.json` 记录逐文件 sha 与源 labels revision，`labels.tsv` 与 `README.md` 一并生成；`versions/*/images/` 不进 git。
 
+## 提示词闭环分析（T11）
+
+```bash
+# 分析 report + 人工标签：字段 / 短语 / 模板 good 率、Wilson CI、source 分层、flag 冲突、特征画像
+sieve prompt-report annotation/reports/report-real-97.json annotation/reports/report-good-64.json \
+  --labels annotation/labels.tsv -o .omo/evidence/t11-prompt-report
+
+# 从分析结果生成 正向 || 反向 prompt 文件（只写文件，不自动生成图片）
+sieve prompt-variants --prompt-report .omo/evidence/t11-prompt-report/prompt-report.json \
+  --out /tmp/opencode/t11-variants --max-base 3
+
+# 前后报告对比；提供两边标签时比较人工 good 率与 Newcombe 95% CI
+sieve compare before.json after.json \
+  --before-labels before-labels.tsv --after-labels after-labels.tsv -o compare-out
+```
+
+- 主指标是人工 good / bad，`review` 与空标签不参与二分类；flag 只做诊断，flag 与标签冲突会显式标出。
+- 支持多份 report 合并、sha256 优先 / filename 兜底 join、BOM/GB18030/CRLF、旧 3/6 列标签、验证集版本 manifest 校验。
+- 标签读取与 T12 共用 `labels.py`；T11 只读标注与报告，不写 `annotation/`，不自动调用远程 SD。
+- 真实基线探索结果见 `.omo/evidence/t11-prompt-analysis.md`；仍需要人工受控生成 3 到 4 批新图并用 T12 标注后再用 `compare` 下结论。
+
 ## 测试
 
 ```bash
-python3 -m pytest            # 128 个默认测试，离线、不依赖模型
+python3 -m pytest            # 136 个默认测试，离线、不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fetch 模型）
 ```
 
@@ -265,5 +286,5 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fet
 
 - 实施计划与调研证据：`.omo/plans/pattern-sieve.md`、`.omo/evidence/`
 - 标注目录与说明：`annotation/README.md`、`annotation/labels.tsv`、`annotation/docs/`
-- 工作台与候选采集（T12，含剩余增强与真实浏览器验收）、CLI 全功能 UI 覆盖（T13，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T12 / T13 章节；浏览器验收证据见 `.omo/evidence/t12-live-report.md`，复跑工具见 `.omo/tools/README.md`
+- 提示词闭环分析（T11，已实现，待受控生成批次验证）、工作台与候选采集（T12，含剩余增强与真实浏览器验收）、CLI 全功能 UI 覆盖（T13，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T11 / T12 / T13 章节；浏览器验收证据见 `.omo/evidence/t12-live-report.md`，T11 证据见 `.omo/evidence/t11-prompt-analysis.md`，复跑工具见 `.omo/tools/README.md`
 - 二期模型清单与待补验证样本：`.omo/evidence/pending-inputs.md`
