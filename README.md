@@ -81,7 +81,7 @@ sieve scan /path/to/images -o /path/to/out --config sieve.toml
 | `palette` 配色 | 量化主色（6 色）、命名色 CIELAB 匹配、饱和度、色度 | 提示词 `X base` 与图中配色最近 Lab 距离 > 24 → warn；`black and white` 但 chroma > 0.10 → fail；`muted / pastel` 且饱和度高 → warn；提示词列出的颜色全部缺席 → warn |
 | `metadata` 元数据 | prompt / seed / style / timestamp / sha256 字段、文件名一致性 | 缺 prompt 或字段、文件名与 `<style>_<seed>_<sha8>.png` 不一致 → warn |
 | `duplicates` 重复 | 精确重复与近重复簇 | SHA-256 精确分组；8×8 dHash ≤ 10 只生成候选，再要求平均 RGB 差 ≤ 10 且 32×32 标准化亮度 MAE ≤ 0.15 才成簇 → warn；只报告不删 |
-| `semantic` 语义 / 美学 / OCR（可选，默认关） | CLIP 图文相似度、LAION 美学分、实验性 OCR | 总开关 `enabled=false`；开启后 `clip_enabled=true`、`aesthetic_enabled=true`、`ocr_enabled=true`；全部 flag 默认 `info`，不改 verdict；模型 `clip_vit_b32_quantized` + `aesthetic_laion_vit_b_32` + RapidOCR。CLIP 相似度当前语料 AUC 0.554 只作诊断；美学 AUC 0.906 默认阈值 4.5；OCR 仅实验性 |
+| `semantic` 语义 / 美学 / OCR（可选，默认关） | CLIP 图文相似度、LAION 美学分、实验性 OCR | 总开关 `enabled=false`；开启后 `clip_enabled=true`、`aesthetic_enabled=true`、`ocr_enabled=true`；clip / ocr flag 默认 `info`；美学已启用判定：< 3.5 直接 reject，3.5 到 4.5 review；模型 `clip_vit_b32_quantized` + `aesthetic_laion_vit_b_32` + RapidOCR。CLIP 相似度 AUC 0.554 只作诊断；美学 AUC 0.906；OCR 仅实验性 |
 
 ### 元数据说明
 
@@ -115,10 +115,11 @@ clip_model = "clip_vit_b32_quantized"
 clip_text_mode = "full"
 clip_threshold = 0.22
 aesthetic_threshold = 4.5
+aesthetic_fail_threshold = 3.5
+aesthetic_affects_verdict = true
 ocr_min_confidence = 0.7
-# 默认全部为 info，不改 verdict；要计入 verdict 时逐项打开：
+# clip / ocr 默认仍为 info，需要时再打开：
 # clip_affects_verdict = true
-# aesthetic_affects_verdict = true
 # ocr_affects_verdict = true
 ```
 
@@ -143,7 +144,7 @@ ocr_min_confidence = 0.7
 
 ```bash
 python3 -m pytest            # 82 个默认测试，离线、不依赖模型
-python3 -m pytest -m ml      # 7 个真实模型推理 / OCR 测试（需已 fetch 模型）
+python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fetch 模型）
 ```
 
 默认测试与 E2E 只用 Pillow 合成夹具，不依赖真实语料、网络或模型权重。真实语料校准记录见 `.omo/evidence/calibration.md`、`.omo/evidence/t10-semantic-eval.md`、`.omo/evidence/ocr-experiment.md`。

@@ -10,11 +10,11 @@ clip_enabled = true
 aesthetic_enabled = true
 ocr_enabled = true
 
-# 默认全部是 info，只展示，不改 keep / review / reject。
-# 想让某一项参与 verdict 判断时，把对应项改为 true：
-clip_affects_verdict = false
-aesthetic_affects_verdict = false
-ocr_affects_verdict = false
+# semantic flag 是否参与 verdict。aesthetic 已打开：低于 fail 阈值 3.5 直接 reject，低于 warn 阈值 4.5 进入 review；
+# clip / ocr 默认仍只记 info，需要时改为 true：
+clip_affects_verdict = true
+aesthetic_affects_verdict = true
+ocr_affects_verdict = true
 
 # 模型与评分参数（默认值）
 clip_model = "clip_vit_b32_quantized"
@@ -23,6 +23,7 @@ clip_text_mode = "full"
 clip_threshold = 0.22
 clip_threshold_mode = "absolute"
 aesthetic_threshold = 4.5
+aesthetic_fail_threshold = 3.5
 batch_size = 4
 intra_op_num_threads = 4
 

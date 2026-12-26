@@ -21,7 +21,7 @@ class SemanticDimension:
         "aesthetic_enabled": True,
         "ocr_enabled": True,
         "clip_affects_verdict": False,
-        "aesthetic_affects_verdict": False,
+        "aesthetic_affects_verdict": True,
         "ocr_affects_verdict": False,
         "clip_model": "clip_vit_b32_quantized",
         "aesthetic_model": "aesthetic_laion_vit_b_32",
@@ -31,6 +31,7 @@ class SemanticDimension:
         "clip_threshold_mode": "absolute",
         "clip_percentile_warn": 0.05,
         "aesthetic_threshold": 4.5,
+        "aesthetic_fail_threshold": 3.5,
         "batch_size": 4,
         "min_batch_for_percentile": 10,
         "ocr_min_text_box_area_ratio": 0.01,
@@ -386,17 +387,36 @@ class SemanticDimension:
                 result = results[path]
                 result.measures["aesthetic_score"] = score
                 result.artifacts["aesthetic_model"] = config.get("aesthetic_model")
-                if score < float(config["aesthetic_threshold"]):
+                fail_threshold = float(config.get("aesthetic_fail_threshold", 3.5))
+                warn_threshold = float(config["aesthetic_threshold"])
+                if score < fail_threshold:
+                    level = "fail" if config.get("aesthetic_affects_verdict") else "info"
+                    result.flags.append(
+                        Flag(
+                            dimension="semantic",
+                            code="aesthetic_too_low",
+                            level=level,
+                            reason=f"美学分过低：{score:.2f} < {fail_threshold:.2f}",
+                            evidence={
+                                "aesthetic_score": score,
+                                "fail_threshold": fail_threshold,
+                                "warn_threshold": warn_threshold,
+                                "model": config.get("aesthetic_model"),
+                            },
+                        )
+                    )
+                elif score < warn_threshold:
                     level = "warn" if config.get("aesthetic_affects_verdict") else "info"
                     result.flags.append(
                         Flag(
                             dimension="semantic",
                             code="aesthetic_low",
                             level=level,
-                            reason=f"美学分偏低：{score:.2f}",
+                            reason=f"美学分偏低：{score:.2f} < {warn_threshold:.2f}",
                             evidence={
                                 "aesthetic_score": score,
-                                "threshold": config["aesthetic_threshold"],
+                                "threshold": warn_threshold,
+                                "fail_threshold": fail_threshold,
                                 "model": config.get("aesthetic_model"),
                             },
                         )

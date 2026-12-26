@@ -120,3 +120,33 @@ def test_aesthetic_family_mismatch_raises():
     cfg["aesthetic_model"] = "aesthetic_laion_vit_b_32"
     with pytest.raises(ModelError):
         dim._load_aesthetic(cfg)
+
+
+def test_aesthetic_low_rejects_and_warn_reviews(tmp_path: Path):
+    path, meta = _meta("flat print, no shadow, dusty blue base", tmp_path)
+    image = Image.open(path).convert("RGB")
+    dim = SemanticDimension()
+    cfg = dict(dim.DEFAULT_CONFIG)
+    cfg.update(
+        {
+            "enabled": True,
+            "clip_enabled": False,
+            "aesthetic_enabled": True,
+            "ocr_enabled": False,
+            "aesthetic_fail_threshold": 99.0,
+            "aesthetic_threshold": 99.0,
+        }
+    )
+    result = dim.measure_batch([(path, image, meta)], cfg)[path]
+    too_low = next(f for f in result.flags if f.code == "aesthetic_too_low")
+    assert too_low.level == "fail"
+    assert aggregate_verdict([result]) == "reject"
+    cfg["aesthetic_fail_threshold"] = -99.0
+    result2 = dim.measure_batch([(path, image, meta)], cfg)[path]
+    low = next(f for f in result2.flags if f.code == "aesthetic_low")
+    assert low.level == "warn"
+    assert aggregate_verdict([result2]) == "review"
+    cfg["aesthetic_affects_verdict"] = False
+    result3 = dim.measure_batch([(path, image, meta)], cfg)[path]
+    assert all(f.level == "info" for f in result3.flags)
+    assert aggregate_verdict([result3]) == "keep"

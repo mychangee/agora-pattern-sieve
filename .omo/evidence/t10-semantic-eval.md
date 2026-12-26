@@ -34,8 +34,8 @@ B/32 quantized，三种文本模式（150 张二分类）：
 - LAION `sa_0_4_vit_b_32_linear.pth` 线性头 + B/32 quantized CLIP 图像 embedding（归一化）。
 - AUC 0.906，95% bootstrap CI 0.852–0.957；good 中位 5.91，bad 中位 4.20。
 - 1024-only 子集（good 65 / bad 50）AUC 0.878，95% CI 0.805–0.937，方向稳定。
-- 阈值：默认 4.5（good 命中 2/65，bad 命中 53/85）；5.0 为 good 9/65、bad 70/85。选 4.5 更保守。
-- 校准达标（AUC ≥ 0.65），`aesthetic_enabled = true`（仅在 `semantic.enabled=true` 时加载）；`aesthetic_affects_verdict = false`，flag 仍记 `info`。
+- 阈值：warn 4.5（good 命中 2/65，bad 命中 53/85）；fail 3.5（good 命中 0/65，bad 命中 16/85；pending 0/11）。5.0 为 good 9/65、bad 70/85。
+- 2026-12-26 用户要求提高美学分重要性：`aesthetic_affects_verdict = true`，低于 fail 阈值 3.5 记 `aesthetic_too_low` 并 **直接 reject**；3.5 到 4.5 记 `aesthetic_low` 并 **review**；不低于 4.5 不影响 verdict。校准集上 0 张 good 被 reject，16 张 bad 被 reject，2 张 good 进 review；clip / ocr 仍为 info，`*_affects_verdict = false`。
 
 ## OCR 实验
 
@@ -62,7 +62,7 @@ B/32 quantized，三种文本模式（150 张二分类）：
 - `clip_threshold = 0.22` / `clip_threshold_mode = absolute`
 - `aesthetic_threshold = 4.5`
 - `ocr_min_confidence = 0.7` / `ocr_min_text_box_area_ratio = 0.01` / `ocr_min_chars = 2`
-- `clip_affects_verdict = aesthetic_affects_verdict = ocr_affects_verdict = false`（全部先记 info）
+- `clip_affects_verdict = false`、`ocr_affects_verdict = false`（仍记 info）；`aesthetic_affects_verdict = true`（fail < 3.5 → reject，warn < 4.5 → review）
 
 ## 验收与测试
 

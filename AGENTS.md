@@ -42,7 +42,7 @@ src/pattern_sieve/
 - `Dimension.measure(path, image, meta, config) -> DimensionResult` 处理单张图；可选 `measure_batch(items, config)` 钩子由 pipeline 按 `batch_size` 分组调用（`semantic` 使用）；需要跨图状态的维度（`duplicates`、`semantic` 百分位）实现 `finish_batch(records, config) -> dict[Path, list[Flag]]`。
 - 所有判定产出 `Flag(dimension, code, level, reason, evidence)`；证据用中文理由和实测值，不写空话。
 - 宽容口径：只有客观坏图 fail；构图 / 配色 / 重复 / 元数据都是 warn。`layout` 不产生 fail。`Level` 还支持 `info`：只展示不改 verdict。
-- `semantic` 默认 `enabled=false`；开启后子开关 `clip_enabled=true / aesthetic_enabled=true / ocr_enabled=true`（OCR 实验性），全部 `*_affects_verdict=false`，flag 记 `info`。CLIP 相似度当前语料 AUC 0.554 只作诊断；美学 AUC 0.906 已校准；不要把这套模型当通用质量标注。
+- `semantic` 默认 `enabled=false`；开启后子开关 `clip_enabled=true / aesthetic_enabled=true / ocr_enabled=true`（OCR 实验性）。`aesthetic_affects_verdict=true`：美学分 < 3.5 直接 reject（`aesthetic_too_low` fail），3.5 到 4.5 review（`aesthetic_low` warn）；clip / ocr 仍 `*_affects_verdict=false` 记 `info`。CLIP 相似度当前语料 AUC 0.554 只作诊断；美学 AUC 0.906 已校准；不要把这套模型当通用质量标注。
 - 模型文件只在 `sieve models fetch` 时下载；manifest 随包发布在 `src/pattern_sieve/model_manifest.json`，加载前校验 SHA-256 与 clip_family / embedding_dim；缺文件 / 哈希不符 / 缺依赖报中文错误退出 2。不要自动下载或把模型放进 git。
 - 图像指标统一缩到短边 512 再算，阈值跨尺寸一致。
 - 不在代码或测试里写死语料路径；真实语料只用于 `.omo/evidence/` 的校准记录。
@@ -58,7 +58,7 @@ python3 -m pytest            # 82 默认测试，离线不依赖模型
 python3 -m pytest -m ml      # 7 个真实模型推理 / OCR 测试（需先 fetch 模型）
 ```
 
-夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 89 个测试（82 默认 + 7 ml）。
+夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 90 个测试（82 默认 + 8 ml）。
 
 ## 计划与证据
 

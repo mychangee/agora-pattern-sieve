@@ -77,5 +77,7 @@ def test_info_flag_does_not_change_verdict():
 def test_affects_verdict_flag_levels_are_config_driven():
     dim = SemanticDimension()
     assert dim.DEFAULT_CONFIG["clip_affects_verdict"] is False
-    assert dim.DEFAULT_CONFIG["aesthetic_affects_verdict"] is False
+    assert dim.DEFAULT_CONFIG["aesthetic_affects_verdict"] is True
     assert dim.DEFAULT_CONFIG["ocr_affects_verdict"] is False
+    assert dim.DEFAULT_CONFIG["aesthetic_threshold"] == 4.5
+    assert dim.DEFAULT_CONFIG["aesthetic_fail_threshold"] == 3.5

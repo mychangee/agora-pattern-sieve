@@ -102,3 +102,8 @@
 - OCR（实验）：161 张命中 2 张，疑似装饰图案误读；默认 `ocr_enabled=true`、置信度阈值 0.7，flag 记 `info`，详见 `.omo/evidence/ocr-experiment.md`。
 - semantic 总开关仍 `enabled=false`；全部子项 `*_affects_verdict=false`，开启后不改 verdict。实测 64 张 good 开启 semantic 后 verdict 保持 review 57 / keep 7 / reject 0，耗时 68.44s、峰值 RSS 615MB；161 张 CLIP 嵌入约 21.3 到 26.1s，OCR 约 143.4s。
 - 默认：`clip_enabled=true`、`aesthetic_enabled=true`、`ocr_enabled=true`、`clip_model=clip_vit_b32_quantized`、`clip_text_mode=full`、`clip_threshold=0.22`、`aesthetic_threshold=4.5`。
+
+### 2026-12-26 美学分重要性调整
+- 新增 `aesthetic_fail_threshold = 3.5`；`aesthetic_affects_verdict = true`（仅影响美学子项，clip / ocr 仍为 info）。
+- 验证集 150 张二分类：低于 3.5 的 good 0/65、bad 16/85（直接 reject，pending 0/11）；低于 4.5 的 good 2/65、bad 53/85（review）。原 4.5 以下全部 info 的默认已替换为 fail/warn 两级。
+- `sieve.toml` 与 `semantic.DEFAULT_CONFIG` 已同步；重新跑 `sieve.toml` 的 scan 时美学低分将直接进入 reject / review。
