@@ -77,6 +77,15 @@ Your next move: 审批 → 从 T1 开始执行。
 - `python3 -m venv` 失败（缺 `ensurepip`），用 `pip install --break-system-packages -e '.[dev]'`；兜底 `PYTHONPATH=src`。
 - 既有模式：`pic_purge` 的 Typer + Rich + dry-run + 时间戳目录 + mapping.tsv；`image-creator` 的 `@register` 注册表。
 
+### 人工验证集（2026-12-26）
+
+- 清单：`.omo/evidence/validation-set-161.tsv`。good 65（`pattern-sieve/image/` 64 张 + 标注 good 1 张）、bad 85、review 11（待定，明确不参与二分类）。
+- 标签口径：`review` 待定不参与二分类；原文件把 2 行写成 `reviwe`，已归一化为 `review`；原始 `labels/phase1-97.tsv` 是 GB18030 + CRLF，已生成 UTF-8 归一化副本。
+- 一期 verdict 基线：good 中 keep 7 / review 58 / reject 0；bad 中 keep 8 / review 71 / reject 6；review 待定中 keep 1 / review 10。
+- 重要：`density_mismatch` 在 good 命中 48/65（74%）、bad 47/85（55%），不能当质量标签替代。好消息的 edge_density / laplacian_var 中位数更低，饱和度和 gradient_energy 更高。
+- 混杂提示：good 的 64 张 `image/` 全为 1024×1024，bad 含 1024/768/512 三档；T10 / T11 需在仅 1024 子集上复查，防止把尺寸或批次差异学成质量信号。
+- 基线报告：`.omo/evidence/validation-merged-161.md`、`.omo/evidence/validation-97-labels.md`。
+
 ### 基线证据
 - `.omo/evidence/baseline-survey.md`
 - `.omo/evidence/survey-contact.png`
@@ -360,16 +369,16 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   Commit: Y | feat(apply): safe verified moves, calibrate thresholds, add docs
 
 - [ ] 10. （二期可选，已批准）模型管理、`semantic` 维度与 ML 验收
-  What to do / Must NOT do: 先给 `Dimension` / `pipeline` 增加可选 `measure_batch(items, config)` 钩子（按 `semantic.batch_size` 默认 4 分组，其他维度仍走 `measure`），再做 `models.py`、`dimensions/semantic.py`、`sieve models fetch / list / verify`、可选 extras `clip` 与 `ocr`（`ml` 为伞形 extra）、`pytest -m ml`。模型清单随包发布 `src/pattern_sieve/model_manifest.json`，固定 model id、kind、source URL、revision、filename、SHA-256、size、license、embedding_dim、preprocess、tokenizer 文件；`--mirror` 与 `--model-dir` 只改变下载基址不改哈希；下载用临时文件 + 原子重命名 + 文件锁，坏包不落盘。模型调查先比较 CLIP ViT-B/32 与 ViT-B/16 的 fp32 / int8 版本，按 97 张相似度方向、相对排序、磁盘、内存与耗时选型，写入 manifest 与报告。`semantic` 默认 `enabled=false`，子开关 `clip_enabled=true`、`aesthetic_enabled=false`、`ocr_enabled=false`；缺依赖 / 缺模型 / 哈希不符 / 嵌入维度不匹配报中文错误 exit 2。CLIP 文本支持 `full / stripped / structured` 三种模式并记录使用的 caption 模板；按 tokenizer 计算 token 数并检测 77 token 截断；除 cosine 外提供批次内百分位与 z-score（批次样本 < 10 时跳过并标记），支持 `threshold_mode = "absolute" | "percentile"`。美学头必须与所选 CLIP 的 embedding_dim 匹配；用 ≥20 张人工 good / bad 标注算方向与 AUC / Spearman，方向正确且 AUC ≥ 0.65 才启用，默认关闭，启用仅 warn。OCR 用最小文本框面积比、最小置信度与最少字符数过滤，文本片段截断后写 evidence，懒加载，独立 `ocr` extra。NSFW 不实现首轮。给 `Level` 增加 `info`，semantic 各子项支持 `affects_verdict`，false 时 flag 记 `info` 不参与 verdict。单张推理异常隔离为 `semantic_inference_failed` warn，不崩溃；解码失败图跳过 semantic。文本 embedding 按唯一 prompt 缓存，session 复用，`intra_op_num_threads` 可配，仅 CPUExecutionProvider。记录 97 张 CLIP-only 耗时与峰值内存，目标 ≤ 120 秒与 ≤ 1.5GB，超出则切 int8 或记录偏差。下载只拉模型文件，不上传任何图片或提示词。Must NOT 让默认安装或默认 pytest 依赖模型 / 网络；Must NOT 在 `enabled=false` 时加载模型；Must NOT 自动下载或自动安装。详细设计见 Phase 2 一节。
+  What to do / Must NOT do: 先给 `Dimension` / `pipeline` 增加可选 `measure_batch(items, config)` 钩子（按 `semantic.batch_size` 默认 4 分组，其他维度仍走 `measure`），再做 `models.py`、`dimensions/semantic.py`、`sieve models fetch / list / verify`、可选 extras `clip` 与 `ocr`（`ml` 为伞形 extra）、`pytest -m ml`。模型清单随包发布 `src/pattern_sieve/model_manifest.json`，固定 model id、kind、source URL、revision、filename、SHA-256、size、license、embedding_dim、preprocess、tokenizer 文件；`--mirror` / `--model-dir` 只改下载基址不改哈希；下载用临时文件 + 原子重命名 + 文件锁，坏包不落盘。模型调查在 97 张语料 + 人工验证集（`.omo/evidence/validation-set-161.tsv`：150 张二分类 good 65 / bad 85，11 张 pending 排除）上比较 CLIP ViT-B/32 与 ViT-B/16 的 fp32 / int8，评估标签 AUC / Spearman（含 bootstrap 95% CI，stratified 5-fold 可选）、`172946423827` 与 `165507825670` 方向、磁盘、内存与耗时，并在仅 1024×1024 子集复查以控制尺寸 / 批次混杂。`semantic` 默认 `enabled=false`，子开关 `clip_enabled=true`、`aesthetic_enabled=false`、`ocr_enabled=false`；`affects_verdict` 默认 false（先出 info），校准达标后逐项打开。CLIP 文本支持 `full / stripped / structured` 三种模式并记录 caption 模板；按 tokenizer 计算 token 数并检测 77 token 截断；除 cosine 外提供批次内百分位与 z-score（批次样本 < 10 时跳过并标记），支持 `threshold_mode = "absolute" | "percentile"`。美学头必须与所选 CLIP 的 embedding_dim 匹配；用 150 张二分类验证集算方向与 AUC / Spearman（bootstrap 95% CI），方向正确且 AUC ≥ 0.65（阈值暂定，报告 CI）才启用，默认关闭，启用仅 warn；11 张 pending 不参与。OCR 用最小文本框面积比、最小置信度与最少字符数过滤，文本片段截断后写 evidence，懒加载，独立 `ocr` extra。NSFW 不实现首轮。给 `Level` 增加 `info`，semantic 各子项支持 `affects_verdict`。单张推理异常隔离为 `semantic_inference_failed` warn，不崩溃；解码失败图跳过 semantic。文本 embedding 按唯一 prompt 缓存，session 复用，`intra_op_num_threads` 可配，仅 CPUExecutionProvider。记录 97 + 64 张 CLIP-only 耗时与峰值内存，目标 97 张 ≤ 120 秒与 ≤ 1.5GB，超出切 int8 或记录偏差。下载只拉模型文件，不上传任何图片或提示词。Must NOT 让默认安装或默认 pytest 依赖模型 / 网络；Must NOT 在 `enabled=false` 时加载模型；Must NOT 自动下载或自动安装。详细设计见 Phase 2 一节。
   Parallelization: Phase 2，F1 到 F4 之后 | Blocked by: T9 | Blocks: —
-  Acceptance criteria: 默认 `pytest` 全绿且不联网；缺依赖 / 缺模型 / 哈希不符 / embedding_dim 不匹配报中文错误 exit 2；`pytest -m ml` 在模型已缓存时通过；97 张产出相似度、选型对比、耗时与峰值内存；`sd-portrait_172946423827`（`clouds, off-white base`）与 `sd-portrait_165507825670`（`rainbow, warm rust`）相似度低于匹配样本并记录数值、百分位与排名；batch=4 与单张分数一致（容差 1e-4）；长提示词截断、非正方形 / alpha 预处理、只读缓存、离线缓存、坏包清理、推理异常隔离、假 embedding 融合单测通过；报告记录 manifest 哈希、模型 ID、文本模式与 batch size；默认 `enabled=false` 时不加载模型；T11 可读取 semantic measures。
-  QA scenarios: `sieve models list` 空缓存 → 提示先 fetch；`sieve models verify` 哈希不符 → 非零退出；下载中断 → 不留下半截模型；未装对应 extra 开启子项 → exit 2 中文提示；缓存目录只读 → 明确错误；`aesthetic_enabled=false` 不加载美学头；`ocr_enabled=false` 不加载 OCR；`affects_verdict=false` 时 flag 为 info 且不改 verdict；批次样本 < 10 时不做百分位告警；单张图片推理抛异常 → 该图 warn 但扫描继续；batch 4 与单张结果一致；重复运行一致。
+  Acceptance criteria: 默认 `pytest` 全绿且不联网；缺依赖 / 缺模型 / 哈希不符 / embedding_dim 不匹配报中文错误 exit 2；`pytest -m ml` 在模型已缓存时通过；在 97 张 + 64 张 good 上产出相似度、选型对比、耗时与峰值内存；验证集报告 AUC / Spearman 与 bootstrap 95% CI，并附 1024-only 子集结果；11 张 pending 不计入二分类指标；`sd-portrait_172946423827`（`clouds, off-white base`）与 `sd-portrait_165507825670`（`rainbow, warm rust`）相似度低于匹配样本并记录数值、百分位与排名；batch=4 与单张分数一致（容差 1e-4）；长提示词截断、非正方形 / alpha 预处理、只读缓存、离线缓存、坏包清理、推理异常隔离、假 embedding 融合、GB18030 标签读取单测通过；报告记录 manifest 哈希、模型 ID、文本模式与 batch size；默认 `enabled=false` / `affects_verdict=false` 时不改 verdict；T11 可读取 semantic measures。
+  QA scenarios: `sieve models list` 空缓存 → 提示先 fetch；`sieve models verify` 哈希不符 → 非零退出；下载中断 → 不留下半截模型；未装对应 extra 开启子项 → exit 2 中文提示；缓存目录只读 → 明确错误；`aesthetic_enabled=false` 不加载美学头；`ocr_enabled=false` 不加载 OCR；`affects_verdict=false` 时 semantic flag 为 info 且不改 verdict；批次样本 < 10 时不做百分位告警；单张图片推理抛异常 → 该图 warn 但扫描继续；batch 4 与单张结果一致；重复运行一致；1024-only 子集与全量结论有差异时写入证据。
   Commit: Y | feat(semantic): add optional CLIP, aesthetic and OCR dimension
 - [ ] 11. （Phase 1.5，待开始）提示词闭环优化：分析报告、变体生成与前后对比
-  What to do / Must NOT do: 新增 `prompt_analysis.py` 与 `sieve prompt-report`，读取一份或多份 `report.json` 与可选人工标注 TSV（`rel_path\tgood|bad\tnote`），按 `PromptFields` 字段 / 短语输出样本量、verdict 分布、各 flag 命中率、Wilson 区间、风险排序、冲突提示与改写建议，输出 Markdown / TSV / JSON；新增 `sieve prompt-variants`，从词表 / spec 生成 baseline / 缩短正向 / 否定词移入负向 / 高表现字段等实验提示词文件，格式为 `正向 || 反向`，并写出建议的 `image-creator --prompt-file ... --log ...` 命令但不执行；新增 `sieve compare`（或 `prompt-report --baseline`）对比两份 report 的 verdict 分布与 flag 变化。Must NOT 自动调用远程 SD 服务或本地生成图片；Must NOT 修改 `image-creator`；Must NOT 把真实语料或人工标注放进单元测试；Must NOT 依据单次统计自动删改用户词表，只输出候选文件。
+  What to do / Must NOT do: 新增 `prompt_analysis.py` 与 `sieve prompt-report`，读取 `report.json`、`validation-set-161.tsv` 或人工标注 TSV（支持 utf-8 / utf-8-sig / gb18030、CRLF；兼容 3 列旧格式与 6 列 validation 格式；`review` 待定不参与二分类、`reviwe` 归一化为 `review` 并忽略 `Zone.Identifier`）。以人工 good / bad 为主指标：按 `PromptFields` 字段 / 短语 / 模板统计 good 率、bad 率、样本量与 Wilson 95% CI，按 `source`（phase1-97 / image-dir）分层并标出“来源混杂 / 样本不足 < 5”；现有 flag 只作诊断，需额外报告 flag 与人工标签的冲突（如 `density_mismatch` 在 good 命中 74%、bad 55%，禁止把它当优化目标）。同时汇总各 label 的图像 measures 画像（edge_density、laplacian_var、saturation_mean、gradient_energy、content_coverage 等）供发现绝对密度 / 杂乱候选特征。新增 `sieve prompt-variants`，从词表 / spec 生成 baseline / 去掉 `repeating graphic pattern / repeatable / flat textile print / seamless repeat` / 否定约束移入负向 / 排除微密母题 / 保留高 good 率字段 等实验组，输出 `正向 || 反向` 格式与建议运行命令但不执行；变量文件名带组别方便后续合入标签。新增 `sieve compare`（或 `prompt-report --baseline`）对比两份 report 的 verdict 分布、标签 good 率（如提供）与 flag 变化。Must NOT 自动调用远程 SD 服务或本地生成图片；Must NOT 修改 `image-creator`；Must NOT 把真实语料或人工标注放进单元测试；Must NOT 依据单次统计自动删改用户词表，只输出候选文件；Must NOT 用 flag 命中率替代人工 good / bad 作为主指标。
   Parallelization: Phase 1.5，可在 T9 之后与 T10 并行 | Blocked by: T9 | Blocks: —
-  Acceptance criteria: `python3 -m pytest` 新增分析 / 变体 / 对比测试全过且默认不联网；对当前 97 张 report 生成 `prompt-report.{md,tsv,json}`，字段 / 短语统计含样本量与区间，样本量 < 5 的短语标“样本不足”；`prompt-variants` 生成的提示词文件符合 `正向 || 反向` 格式；`compare` 对两份 report 给出 verdict 与 flag 比率变化；代码中无远程调用。
-  QA scenarios: 只有 good / 只有 bad / 空标注 / 含 U+2011 连字符的提示词；短样本短语标注样本不足；基线 vs 模拟变体报告对比正确；变体文件含 `||` 回退规则；同样输入重复生成内容一致。
+  Acceptance criteria: `python3 -m pytest` 新增分析 / 变体 / 对比测试全过且默认不联网；对现有 161 张验证集生成 `prompt-report.{md,tsv,json}`，含 good / bad 率、Wilson CI、source 分层、来源混杂 / 样本不足标记、flag 与标签冲突汇总；在 150 张二分类 + 11 张 pending 上口径正确；`prompt-variants` 生成文件符合 `正向 || 反向` 格式且包含针对高 bad 原因（密集 / 配色 / 杂乱）的变体；`compare` 对两份 report 给出 verdict、标签 good 率与 flag 比率变化；代码中无远程调用。
+  QA scenarios: GB18030 + CRLF 标签、只有 good / 只有 bad / 空标注、含 U+2011 提示词、`reviwe` 拼写、`review` 待定排除；短语只出现在单一 source 时标来源混杂；样本量 < 5 标样本不足；`density_mismatch` 高但与 good 标签冲突时报告提示；基线 vs 模拟变体报告对比正确；变体文件含 `||` 回退规则；同样输入重复生成内容一致。
   Commit: Y | feat(prompts): add prompt analysis, variant generation and batch comparison
 
 ## 阈值校准与人工复核门
@@ -380,32 +389,35 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 
 ## Phase 2：ML 维度 T10（已批准，T9 与 F1 到 F4 完成后再开始）
 
-- **依赖与开关**：`pyproject.toml` 增加可选 extras：`clip = ["onnxruntime>=1.18", "tokenizers>=0.19"]`，`ocr = ["onnxruntime>=1.18", "rapidocr-onnxruntime>=1.3"]`，`ml` 为包含两者的伞形 extra。默认安装不包含。`semantic` 默认 `enabled=false`；子开关 `clip_enabled=true`、`aesthetic_enabled=false`、`ocr_enabled=false`。缺依赖时启用对应子项报中文错误并退出 2，不自动安装。
-- **流水线批处理**：给 `Dimension` 与 `pipeline` 增加可选 `measure_batch(items, config)` 钩子；`pipeline` 按 `semantic.batch_size`（默认 4）分组传入，`semantic` 实现批量图像编码；未实现该钩子的维度继续走 `measure`。同一图片在 batch 内与单张推理的分数必须一致（容差 1e-4）；解码失败的图跳过 semantic。
-- **模型清单与缓存**：模型清单随包发布在 `src/pattern_sieve/model_manifest.json`，固定记录 model id、kind、source URL、revision、filename、SHA-256、size、license、embedding_dim、preprocess、tokenizer 文件。`sieve models fetch / list / verify` 下载到 `${XDG_CACHE_HOME:-~/.cache}/pattern-sieve/models/`；`--mirror` 与 `--model-dir` 只改变下载基址，不改变哈希；下载用临时文件、文件锁与原子重命名，坏包或中断不留在缓存中；`verify` 重新核对哈希，失败中止；模型不进 git；只拉模型，不上传图片或提示词。
-- **模型调查与选型**：在 97 张语料上比较 CLIP ViT-B/32 与 ViT-B/16 的 fp32 / int8 版本，评估相似度方向（`sd-portrait_172946423827`、`165507825670` 应低于匹配样本）、相对排序、磁盘、内存与 CPU 耗时，选满足方向且资源最小的组合并记录选型结果。
+- **依赖与开关**：`pyproject.toml` 增加可选 extras：`clip = ["onnxruntime>=1.18", "tokenizers>=0.19"]`，`ocr = ["onnxruntime>=1.18", "rapidocr-onnxruntime>=1.3"]`，`ml` 为包含两者的伞形 extra。默认安装不包含。`semantic` 默认 `enabled=false`；子开关 `clip_enabled=true`、`aesthetic_enabled=false`、`ocr_enabled=false`；`affects_verdict` 默认 false（semantic flags 先记 `info`，校准达标后逐项打开）。
+- **流水线批处理**：给 `Dimension` 与 `pipeline` 增加可选 `measure_batch(items, config)` 钩子；`pipeline` 按 `semantic.batch_size`（默认 4）分组传入；未实现该钩子的维度继续走 `measure`。同一图片在 batch 内与单张推理分数一致（容差 1e-4）；解码失败的图跳过 semantic。
+- **模型清单与缓存**：`src/pattern_sieve/model_manifest.json` 随包发布，固定 model id、kind、source URL、revision、filename、SHA-256、size、license、embedding_dim、preprocess、tokenizer 文件。`sieve models fetch / list / verify` 缓存到 `${XDG_CACHE_HOME:-~/.cache}/pattern-sieve/models/`；`--mirror` / `--model-dir` 只改下载基址；临时文件 + 文件锁 + 原子重命名；坏包或中断不落盘；`verify` 失败中止；模型不进 git；只拉模型，不上传图片或提示词。
+- **人工验证集校准**：固定使用 `.omo/evidence/validation-set-161.tsv`：150 张二分类（good 65 / bad 85）用于 AUC / Spearman，11 张 pending（review）排除；`reviwe` 归一化、源文件 GB18030、CRLF 均需兼容。注意 good 的 64 张 `image/` 全为 1024×1024，bad 含 768/512，需额外报告仅 1024 子集的结果并说明差异；不要把尺寸 / 批次差异当质量信号。现有 `density_mismatch` 在 good 命中 74%、bad 55%，不能当标签替代或调参目标。
+- **模型调查与选型**：在 97 张 + 64 张 good 上比较 CLIP ViT-B/32 与 ViT-B/16 的 fp32 / int8 版本，评估标签 AUC / Spearman（含 bootstrap 95% CI）、已知不匹配样本方向、磁盘、内存与 CPU 耗时；选满足方向且资源最小的组合并记录选型结果。模型选型除方向外，优先看标签 AUC 与 1024-only 子集稳定性。
 - **CLIP 文本与评分**：
-  - 文本模式 `full`（`prompt_full` 优先，回退 `prompt_base`）、`stripped`（去掉否定约束）、`structured`（用 `PromptFields` 拼 caption），默认模式在 97 张上对比后选定；实际 caption 模板记录进报告。
+  - 文本模式 `full`（`prompt_full` 优先，回退 `prompt_base`）、`stripped`（去掉否定约束）、`structured`（用 `PromptFields` 拼 caption），默认模式在 97 + 64 张上按标签 AUC 与已知样本方向对比后选定；实际 caption 模板记录进报告。
   - 用 tokenizer 计算 token 数，检测 77 token 截断并记 `truncated`；截断策略与 token 数写入 evidence。
   - 除 cosine 外提供批次内百分位与 z-score，批次样本 < 10 时跳过并标记；阈值支持 `threshold_mode = "absolute" | "percentile"`；evidence 记录文本 query、模式、token 数、截断标志与模型 ID。
   - 图像预处理固定 RGB（alpha 先白底合成），CLIP resize / normalize 参数写入代码与 manifest。
-- **美学分**：LAION aesthetic predictor 线性头，输出 1 到 10 分；必须与所选 CLIP 的 embedding_dim 匹配，不匹配启动报错。域外偏差较大，默认 `aesthetic_enabled=false`；用 ≥20 张人工 good / bad 标注计算方向与 AUC / Spearman，方向正确且 AUC ≥ 0.65 才启用；启用后仅 warn，不 fail；阈值保守并记录到 `calibration.md`。
-- **OCR**：RapidOCR ONNX，默认 `ocr_enabled=false`；最小文本框面积比、最小置信度与最少字符数过滤装饰性误报；文本片段截断长度后写 evidence；懒加载，不开启不加载；依赖放独立 `ocr` extra。NSFW 不纳入首轮，仅留扩展位。
-- **模块**：新增 `models.py`（manifest 加载、缓存、下载、校验、session 复用、线程数上限）与 `dimensions/semantic.py`（`@register("semantic")`，`DEFAULT_CONFIG` 默认 `enabled=false` 与上述子开关；阈值走同一套配置合并与报告）。首版结构里不预建这两个文件。
+- **美学分**：LAION aesthetic predictor 线性头，输出 1 到 10 分；必须与所选 CLIP 的 embedding_dim 匹配，不匹配启动报错。默认 `aesthetic_enabled=false`；用 150 张二分类验证集计算方向、AUC / Spearman 与 bootstrap 95% CI，方向正确且 AUC ≥ 0.65（暂定，报告 CI）才启用；11 张 pending 排除；启用后仅 warn，不 fail；阈值保守并写入 `calibration.md`。如果标签区分度弱，保持关闭并记录，不硬启。
+- **OCR**：RapidOCR ONNX，默认 `ocr_enabled=false`；最小文本框面积比、最小置信度与最少字符数过滤装饰性误报；文本片段截断后写 evidence；懒加载，不开启不加载；依赖放独立 `ocr` extra。NSFW 不纳入首轮，仅留扩展位。
+- **模块**：新增 `models.py`（manifest 加载、缓存、下载、校验、session 复用、线程数上限）与 `dimensions/semantic.py`（`@register("semantic")`，`DEFAULT_CONFIG` 默认 `enabled=false`、子开关与 `affects_verdict=false`；阈值走同一套配置合并与报告）。首版结构里不预建这两个文件。
 - **错误隔离**：启动时缺依赖 / 缺模型 / 哈希不符 / embedding_dim 不匹配 → exit 2 中文错误；单张图推理异常 → 该图产出 `semantic_inference_failed` warn 与 evidence，扫描继续；解码失败图跳过。
 - **性能与资源**：图像推理小 batch（默认 4），文本 embedding 按唯一 prompt 缓存，session 复用，`intra_op_num_threads` 可配（默认 min(4, CPU 核数)），仅用 CPUExecutionProvider。97 张 CLIP-only 目标 ≤ 120 秒、峰值内存 ≤ 1.5GB；超出则切 int8 或记录原因与实测值到 `calibration.md`。
-- **规则与聚合**：图文相似度低 → warn；美学分低 → warn（校准后）；OCR 检出文字 → warn。给 `Level` 增加 `info`，聚合只认 fail / warn；`semantic` 各子项支持 `affects_verdict`（默认 true；false 时 flag 记 `info`，不参与 verdict）。每条 flag 带 evidence；报告记录 manifest 哈希、模型 ID、文本模式与 batch size；`review.html` 支持按 `semantic` 过滤。
-- **测试补充**：批处理钩子与 fallback、batch 与单张一致、长提示词截断、非正方形 / alpha 预处理、embedding_dim 不匹配、manifest 哈希不符、缓存目录只读、离线缓存、下载中断清理、推理异常隔离、假 embedding 融合逻辑、报告 semantic 元数据；真实推理放 `pytest -m ml`；重复运行分数一致（容差 1e-4）。
-- **验收**：默认 `pytest` 不依赖网络与模型；缺依赖 / 缺模型 / 哈希不符 / embedding_dim 不匹配报中文错误 exit 2；`pytest -m ml` 在模型已缓存时通过；对 97 张产出相似度、选型对比、耗时与峰值内存；`sd-portrait_172946423827` 与 `sd-portrait_165507825670` 的图文相似度低于匹配样本并记录数值、百分位与排名；美学分在有人工标注或启用后记录分布与相关性；有文字时 OCR 能报出；T11 可读取 semantic measures。
+- **规则与聚合**：图文相似度低 → 默认 info（`affects_verdict=false`），校准后可按子项打开 warn；美学分低 → warn（校准后）；OCR 检出文字 → warn。给 `Level` 增加 `info`，聚合只认 fail / warn；`semantic` 各子项支持 `affects_verdict`。每条 flag 带 evidence；报告记录 manifest 哈希、模型 ID、文本模式与 batch size；`review.html` 支持按 `semantic` 过滤。
+- **测试补充**：批处理钩子与 fallback、batch 与单张一致、长提示词截断、非正方形 / alpha 预处理、embedding_dim 不匹配、manifest 哈希不符、缓存目录只读、离线缓存、下载中断清理、推理异常隔离、假 embedding 融合逻辑、报告 semantic 元数据、GB18030/CRLF 标签与 `reviwe` 归一化、1024-only 子集统计；真实推理放 `pytest -m ml`；重复运行分数一致（容差 1e-4）。
+- **验收**：默认 `pytest` 不依赖网络与模型；缺依赖 / 缺模型 / 哈希不符 / embedding_dim 不匹配报中文错误 exit 2；`pytest -m ml` 在模型已缓存时通过；对 97 + 64 张产出相似度、选型对比、耗时与峰值内存；验证集报告含 150 张二分类 AUC / Spearman、bootstrap 95% CI、1024-only 子集结果，11 张 pending 排除；`sd-portrait_172946423827` 与 `sd-portrait_165507825670` 的图文相似度低于匹配样本并记录数值、百分位与排名；美学分按验证集校准并记录分布与相关性；有文字时 OCR 能报出；T11 可读取 semantic measures。
 
 ## Phase 1.5 / T11：提示词闭环优化（已登记，待开始）
 
 - 定位：用图片筛选结果反哺提示词，形成“分析 → 生成对比提示词 → 人工运行生成 → 再 scan → 前后对比”的闭环。T11 只做分析、生成提示词文件与报告对比，**不自动调用远程 SD 服务**；自动调用远程服务的想法保留，不在本阶段实现。
-- 数据输入：现有 `report.json` 已有 verdict、flags 与解析后的 `PromptFields`；人工 good / bad 标注可选，格式为 `rel_path<TAB>good|bad<TAB>note`。
-- `sieve prompt-report`：按字段与短语统计样本量、verdict 分布、各 flag 命中率、Wilson 区间与风险排序；检测冲突约束（如 sparse 与 bold oversized motifs、边框与 border-free、正向否定约束堆叠）；输出 Markdown / TSV / JSON 与改写建议。样本量 < 5 的短语标“样本不足”，不作强结论。
-- `sieve prompt-variants`：从词表 / spec 生成 baseline、缩短正向提示词、把否定约束移入负向提示词、保留高表现字段等实验组；输出 `正向 || 反向` 格式（`image-creator --prompt-file` 可直接读取），并给出 `image-creator --prompt-file ... --log ...` 运行命令但不执行。
-- `sieve compare`：对比两份 `report.json` 的 verdict 比例、各维度 flag 命中率与变化，输出 before / after 表。
-- 评估口径：先用现有 97 张做探索性假设；真正结论必须经过 3 到 4 组受控批次，每组 30 到 50 张，并结合人工标签或 T10 美学分确认不是靠删词刷指标。成功标准是提示词类 warn 下降、reject 不增加、人工好评率或美学分不下降。
+- 输入口径：`report.json` + `.omo/evidence/validation-set-161.tsv`（或人工标注 TSV）。当前验证集：150 张二分类 good 65 / bad 85，11 张 `review` 待定不参与二分类；支持 utf-8 / utf-8-sig / gb18030、CRLF、3 列旧格式与 6 列 validation 格式、`reviwe` 归一化，忽略 `Zone.Identifier`。
+- **主指标是人工 good / bad，不是 flag**：按 `PromptFields` 字段 / 短语 / 模板统计 good 率、bad 率、样本量与 Wilson 95% CI；按 `source`（phase1-97 / image-dir）分层，标出“来源混杂”和“样本不足 < 5”。现有 flag 只做诊断，并报告 flag 与人工标签的冲突，例如 `density_mismatch` 在 good 命中 48/65（74%）、bad 47/85（55%），不能当优化目标。
+- **图像特征画像**：把各 label 的 measures（edge_density、laplacian_var、saturation_mean、gradient_energy、content_coverage、top_share 等）汇总进报告，给下一步增加“绝对密度 / 杂乱 / 配色”候选特征提供依据。当前线索：good 的中位 edge_density 5.16、laplacian_var 921、saturation 0.49、gradient_energy 16.8；bad 为 14.47、3086、0.38、4.3；`content_coverage` 两类都接近 1，区分度低。
+- **`sieve prompt-report`**：输出字段 / 短语 / 模板的 good / bad 率、Wilson CI、source 分层、冲突短语（如 sparse 与 bold oversized motifs、边框与 border-free、正向否定约束堆叠）、改写建议；Markdown / TSV / JSON 三份产物。
+- **`sieve prompt-variants`**：基于统计生成 baseline、去掉 `repeating graphic pattern / repeatable / flat textile print / seamless repeat`、否定约束移入负向、排除微密母题（tiny / micro / dots / plaid / checkerboard）、保留高 good 率字段等实验组；输出 `正向 || 反向` 文件（`image-creator --prompt-file` 可直接读），文件名带组别便于后续并入标签；同时输出建议运行命令但不执行。
+- **`sieve compare`**：对比两份 report 的 verdict 比例、各维度 flag 命中率，以及（若提供标签）good 率与 Wilson CI 变化，输出 before / after 表。
+- 评估口径：先用 150 张二分类验证集做探索性假设；真正结论必须经过 3 到 4 组受控批次，每组 30 到 50 张，并结合人工标签或 T10 美学分确认不是靠删词刷指标。成功标准是人工 good 率提升或 bad 率下降，reject 不增加，且提示词符合度相关 flag 的解释与人工判断一致。
 - 依赖与边界：依赖 T9（报告格式）；可读取 T10 的 measures 但不阻塞 T10；不新增 GPU / 模型依赖；不修改 `image-creator`；不自动生成图片或调用远程服务。
 - 保留想法：未来可加 `--run-generation` 或独立调度器自动调用远程 SD 服务并循环，当前不实现、不承诺。
 
@@ -457,7 +469,8 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - [x] 阈值默认值集中在代码内，`sieve.toml` 只做覆盖；未知配置键报错；报告记录 `config_hash`。
 - [x] `scan` 前后源目录文件列表与文件 SHA-256 完全一致；`-o` 指向源目录内部被拒绝。
 - [x] README 与 AGENTS.md 就位，命令可复制即用。
-- [ ] （二期 T10，可选）`sieve models fetch / verify` 校验哈希并缓存模型，下载中断不留半包；模型选型、文本模式、batch 与单张一致性、耗时与峰值内存记录在 `calibration.md`；`enabled=true` 时按子开关输出图文相似度、美学分与 OCR 告警，支持 `info` 不参与 verdict；单图推理异常不崩溃；默认安装与默认测试不受影响。
+- [ ] （二期 T10，可选）`sieve models fetch / verify` 校验哈希并缓存模型，下载中断不留半包；模型选型、文本模式、batch 与单张一致性、耗时与峰值内存记录在 `calibration.md`；在 150 张二分类验证集上报告 AUC / Spearman、bootstrap 95% CI 与 1024-only 子集结果，11 张 pending 排除；`enabled=true` 时按子开关输出图文相似度、美学分与 OCR 告警，`affects_verdict` 默认 false 即 info 不参与 verdict；单图推理异常不崩溃；默认安装与默认测试不受影响。
+- [ ] （T11，待开始）`sieve prompt-report` 在 161 张验证集上输出 good / bad 率、Wilson CI、source 分层与 flag 标签冲突；`sieve prompt-variants` 生成 `正向 || 反向` 实验文件但不自动生成图片或调用远程服务；`sieve compare` 支持标签口径的前后对比。
 
 ## 待补充的验证样本（已记录，后续可由用户提供）
 
