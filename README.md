@@ -159,6 +159,40 @@ ocr_min_confidence = 0.7
 - 选择 `clip_vit_b16_*` 时会因美学头 family 不匹配报错；若要换 B/16 需改用匹配的美学模型或关闭 `aesthetic_enabled`。
 - 开启 `semantic` 后，2026-12-26 实测 64 张 full semantic（CLIP + 美学 + OCR）约 68s、峰值 RSS 615MB；OCR 是主要耗时项。
 
+## 人工标注文件与反馈用途
+
+标准标注文件是 TSV（制表符分隔）。当前的 `labels/*.tsv`、`.omo/evidence/validation-set-161.tsv` 都遵循这个约定；后续 `sieve triage` 审阅台 / 操作台导出的标注文件也使用同一 schema，可以直接复用现有分析脚本，不需要转换。
+
+列定义：
+
+```tsv
+filename	label	note	location
+sd-portrait_xxx.png	good	配色合适	path/to/image.png
+sd-portrait_yyy.png	bad	密集图案	path/to/image.png
+sd-portrait_zzz.png	review	待定	path/to/image.png
+```
+
+- `filename`：图片文件名，作为主键；同一批图片文件名不重复。
+- `label`：`good`、`bad` 或 `review`；留空表示未标注。`review` 是待定，明确不参与二分类统计。
+- `note`：可选备注，记录原因或标签，如 `密集图案`、`配色不适`、`pair-1`。
+- `location`：可选路径，仅用于找图和兼容旧模板；文件移动后以 `validation-set-*.tsv` 或操作台的当前目录为准。
+- 编码兼容 UTF-8、UTF-8 BOM、GB18030 和 CRLF；`reviwe` 等拼写差异会归一化为 `review`，`Zone.Identifier` 会被忽略。
+
+### 操作台产出的标注文件
+
+`sieve triage` 操作台（方案中，尚未实现）按上面的 schema 导出 `labels.tsv`，用户也可以用 Excel / LibreOffice 直接编辑同一文件。操作台只写标注、写标注并移动文件、只移动文件三种模式都保持 `labels.tsv` 与 `actions.jsonl` 分离，因此操作台产出的文件可以直接被 T10 / T11 分析读取；表格编辑后也可用 `import-labels` 或重新载入同步回操作台。
+
+### 这些标注用来做什么
+
+1. **反馈校准规则与阈值**：重新跑验证集，统计各维度 / 各 flag 的误报与漏报，调整 `DEFAULT_CONFIG` 阈值和规则，例如美学分阈值、密度覆盖率、配色距离、重复门控等。
+2. **发现未覆盖的失败模式**：根据 `note` 和错分样本判断是否需要新增指标或维度，而不是按文件名写特例。
+3. **T10 semantic 校准**：用 good / bad 标签计算美学分与 CLIP 相似度的方向、AUC / Spearman 与置信区间，决定阈值、是否启用、是否影响 verdict；`review` 待定排除在二分类之外。有真实文字 / 水印标注时也可校准 OCR。
+4. **T11 提示词优化**：按提示词字段、短语和模板统计 good / bad 率，找高风险词与模板，生成对比提示词变体。
+5. **可选轻量质量头**：标注量足够且相对均衡时，可在 CLIP 图像 embedding 上训练小型线性 / 逻辑回归头，训练前必须留出独立验证集避免过拟合；当前 T10 只用固定 LAION 美学头，尚未训练自定义头。
+6. **固定基准与审计**：`validation-97/` + `image/` 的 161 张作为固定验证集，改动前后结果写入 `.omo/evidence/calibration.md`，并跑 `pytest` 回归；不把真实语料或标注写入单元测试。
+
+反馈方式：把标注文件放到项目内或告知路径即可，本机读取，不上传网络。只给路径、标注分布、改动前后指标与仍然抓不到的样本，不承诺超出样本量的泛化效果。
+
 ## 测试
 
 ```bash
