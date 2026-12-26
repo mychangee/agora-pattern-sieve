@@ -8,7 +8,7 @@
 
 **What it will NOT do:** 不删除、不改写任何原图；不调用远程 SD 服务；首版不引入 torch / CLIP / OCR 模型；不做母题语义识别（向日葵、云朵等）；不改动 `image-creator` 或 `pic_purge`。本项目没有 git remote 与 PR 平台，交付单元用 todo 编号 T1 到 T9 代替 PR 编号。
 
-**Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 1 天；T11 提示词闭环优化另计约 1 天，不含人工生成批次）
+**Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 1.5 天（含模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
 > 执行状态（2026-12-26）：T1 到 T9 与 F1 到 F4 已完成并验证，68 个 pytest 通过；T10（二期 ML）与 T11（提示词闭环优化）尚未开始。
 
@@ -98,7 +98,7 @@ Your next move: 审批 → 从 T1 开始执行。
 | `palette` 配色 | 是 | 主色、底色、黑白与低饱和约束、提示词颜色一致性 | 中位切分量化 6 色及占比；主色 → 命名色（CIELAB 最近邻，词典覆盖提示词颜色词 + 基础色）；背景 / 底色主色；平均饱和度与色度 | `X base` 的底色命名距离过远 → warn；`black and white` 但色度高 → fail；`muted / pastel` 但饱和度高 → warn；提示词列出的颜色全部缺席 → warn |
 | `metadata` 元数据 | 是 | 提示词 / seed / 风格 / 内容哈希字段完整性 | `prompt / seed / style / timestamp` 是否存在；文件名是否等于 `<style>_<seed>_<sha8>.png`；文件名中的 style / seed 是否与文本块一致；`generations.log` 是否可回填完整提示词；记录真实文件 SHA-256 | 缺 prompt → warn（提示词规则自动跳过）；文件名或 style / seed 与文本块不一致 → warn；**不拿 `sha256` 字段比对文件字节哈希** |
 | `duplicates` 重复 | 是 | 精确重复与近重复簇 | 文件 SHA-256 精确分组；8×8 dHash 64 bit ≤ 阈值生成候选；候选再过平均 RGB 差与 32×32 标准化亮度 MAE 门控（起点 10 与 0.15，按校准调整）；簇成员、两两距离、代表图（技术质量分最高） | 通过全部门控才成簇 → warn；dHash 只做候选生成；只报告，不自动删 |
-| `semantic` 语义 / 美学 / OCR | 否（T10 二期，已批准） | CLIP 图文相似度、美学分、文字 / 水印检测、母题语义、NSFW | 可选依赖的 ONNX 模型，独立模块 + `@register("semantic")`，默认 `enabled=false` | 不改首版依赖与安装体积；模型经 `sieve models fetch` 下载到本地缓存并校验哈希 |
+| `semantic` 语义 / 美学 / OCR | 否（T10 二期，已批准） | CLIP 图文相似度、美学分、文字 / 水印检测 | 可选依赖的 ONNX 模型，独立模块 + `@register("semantic")`，`enabled=false`，子开关 `clip_enabled / aesthetic_enabled / ocr_enabled` 默认 true / false / false | 不改首版依赖与安装体积；模型经 `sieve models fetch` 下载到本地缓存并校验哈希；`aesthetic_enabled` 先经人工标注校准后再启用；NSFW 不纳入首轮，仅留扩展位 |
 
 ### 提示词字段
 `PromptFields`：
@@ -360,12 +360,11 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   Commit: Y | feat(apply): safe verified moves, calibrate thresholds, add docs
 
 - [ ] 10. （二期可选，已批准）模型管理、`semantic` 维度与 ML 验收
-  What to do / Must NOT do: 实现 `models.py`、`dimensions/semantic.py`、`sieve models fetch/list`、可选 extra 依赖与 `pytest -m ml`；下载只拉模型文件，不上传任何图片或提示词。Must NOT 让默认安装或默认 pytest 依赖模型 / 网络；Must NOT 在 `enabled=false` 时加载模型。详细设计见 Phase 2 一节。
+  What to do / Must NOT do: 实现 `models.py`、`dimensions/semantic.py`、`sieve models fetch / list / verify`、可选 extras `clip` 与 `ocr`（`ml` 为伞形 extra）、`pytest -m ml`。先做模型调查：在 97 张语料上比较 CLIP ViT-B/32 与 ViT-B/16 的 fp32 / int8 版本，按相似度方向、相对排序、磁盘、内存、CPU 耗时选型并写入 manifest（模型名、revision、SHA-256、量化方式、许可证）与报告。`semantic` 默认 `enabled=false`，子开关 `clip_enabled=true`、`aesthetic_enabled=false`、`ocr_enabled=false`；缺依赖 / 缺模型 / 哈希不符报中文错误 exit 2。CLIP 文本支持 `full / stripped / structured` 三种模式并在 97 张上对比后定默认；检测 77 token 截断并记录；除 cosine 外提供批次内相对排名 / z-score。美学头先用人工 good / bad 校准，相关性弱则不默认启用；OCR 用最小文本框面积 / 置信度阈值并懒加载；NSFW 不实现首轮。新增 `Level` 的 `info`，semantic 各子项支持 `affects_verdict`，为 false 时 flag 记 `info` 不参与 verdict 聚合。图像推理用小 batch（默认 4），文本 embedding 按唯一 prompt 缓存，session 复用，记录 97 张耗时与峰值内存。下载只拉模型文件，不上传任何图片或提示词。Must NOT 让默认安装或默认 pytest 依赖模型 / 网络；Must NOT 在 `enabled=false` 时加载模型；Must NOT 自动下载或自动安装。详细设计见 Phase 2 一节。
   Parallelization: Phase 2，F1 到 F4 之后 | Blocked by: T9 | Blocks: —
-  Acceptance criteria: 缺依赖 / 缺模型报中文错误 exit 2；默认 `pytest` 仍全绿且不联网；`pytest -m ml` 在模型已缓存时通过；对 97 张输出相似度与美学分并写 `calibration.md`，`sd-portrait_172946423827` 与 `sd-portrait_165507825670` 的图文相似度低于匹配样本；OCR 能报出语料中的文字（若有）。
-  QA scenarios: `sieve models list` 空缓存 → 提示先 fetch；未装 `ml` extra 开启 `semantic` → exit 2 中文提示；缓存目录只读 → 明确错误；抽样 3 张跑 CLIP 分数方向正确；默认 `enabled=false` 时不加载模型。
+  Acceptance criteria: 默认 `pytest` 全绿且不联网；缺依赖 / 缺模型 / 哈希不符报中文错误 exit 2；`pytest -m ml` 在模型已缓存时通过；97 张产出相似度与选型对比结果，写入耗时与峰值内存；`sd-portrait_172946423827`（`clouds, off-white base`）与 `sd-portrait_165507825670`（`rainbow, warm rust`）的相似度低于匹配样本并记录数值与排名；长提示词截断、非正方形 / alpha 预处理、只读缓存、离线缓存、假 embedding 融合单测通过；重复运行分数一致（容差 1e-4）；默认 `enabled=false` 时不加载模型；T11 可读取 semantic measures。
+  QA scenarios: `sieve models list` 空缓存 → 提示先 fetch；`sieve models verify` 哈希不符 → 非零退出；未装对应 extra 开启子项 → exit 2 中文提示；缓存目录只读 → 明确错误；`aesthetic_enabled=false` 时不加载美学头；`ocr_enabled=false` 时不加载 OCR；`affects_verdict=false` 时 semantic flag 显示为 info 且不改 verdict；小 batch 与单张推理分数一致；重复运行一致。
   Commit: Y | feat(semantic): add optional CLIP, aesthetic and OCR dimension
-
 - [ ] 11. （Phase 1.5，待开始）提示词闭环优化：分析报告、变体生成与前后对比
   What to do / Must NOT do: 新增 `prompt_analysis.py` 与 `sieve prompt-report`，读取一份或多份 `report.json` 与可选人工标注 TSV（`rel_path\tgood|bad\tnote`），按 `PromptFields` 字段 / 短语输出样本量、verdict 分布、各 flag 命中率、Wilson 区间、风险排序、冲突提示与改写建议，输出 Markdown / TSV / JSON；新增 `sieve prompt-variants`，从词表 / spec 生成 baseline / 缩短正向 / 否定词移入负向 / 高表现字段等实验提示词文件，格式为 `正向 || 反向`，并写出建议的 `image-creator --prompt-file ... --log ...` 命令但不执行；新增 `sieve compare`（或 `prompt-report --baseline`）对比两份 report 的 verdict 分布与 flag 变化。Must NOT 自动调用远程 SD 服务或本地生成图片；Must NOT 修改 `image-creator`；Must NOT 把真实语料或人工标注放进单元测试；Must NOT 依据单次统计自动删改用户词表，只输出候选文件。
   Parallelization: Phase 1.5，可在 T9 之后与 T10 并行 | Blocked by: T9 | Blocks: —
@@ -381,16 +380,22 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 
 ## Phase 2：ML 维度 T10（已批准，T9 与 F1 到 F4 完成后再开始）
 
-- **依赖**：`pyproject.toml` 增加 optional extra `ml = ["onnxruntime>=1.18", "tokenizers>=0.19", "rapidocr-onnxruntime>=1.3"]`；默认安装不包含。缺依赖时启用 `semantic` 报中文错误并退出 2，不自动安装。
-- **模型缓存**：`sieve models fetch` 下载到 `${XDG_CACHE_HOME:-~/.cache}/pattern-sieve/models/`，清单 `manifest.json` 记录每个模型的来源 URL、SHA-256、文件大小；下载后校验哈希，之后离线可用；`--mirror` 可指定 hf-mirror.com 或本地目录；模型不进 git。`sieve models list` 显示已缓存模型。
-- **组成**：
-  - CLIP（ViT-B/32 ONNX 图像 + 文本编码器）算 prompt-image 余弦相似度，优先用 `prompt_full`，没有则用 `prompt_base`。
-  - 美学分：CLIP 图像特征上的线性回归头（LAION aesthetic predictor ONNX），输出 1 到 10 分。
-  - OCR：RapidOCR ONNX 检测文字 / 水印，返回文本框数与识别出的文本片段。
-  - NSFW 可选，默认关闭。
-- **模块**：新增 `models.py`（缓存路径、下载、校验、加载）与 `dimensions/semantic.py`（`@register("semantic")`，`DEFAULT_CONFIG` 默认 `enabled=false`，阈值与其他维度同一套配置合并与报告机制）。首版结构里不预建这两个文件。
-- **规则**：图文相似度低 → warn；美学分低 → warn（默认宽容，不直接 reject）；OCR 检出文字 → warn。每条 flag 带 evidence（相似度、分数、OCR 文本片段），阈值写入 `calibration.md`。
-- **验收**：`python3 -m pytest` 仍不依赖网络与模型；缺依赖 / 缺模型报中文错误 exit 2；`pytest -m ml` 在模型已缓存时跑真实推理；对 97 张产出相似度与美学分，`sd-portrait_172946423827`（`clouds, off-white base`）与 `sd-portrait_165507825670`（`rainbow, warm rust`）的图文相似度应低于匹配样本，记录数值；若语料中有文字则 OCR 能报出。
+- **依赖与开关**：`pyproject.toml` 增加可选 extras：`clip = ["onnxruntime>=1.18", "tokenizers>=0.19"]`，`ocr = ["onnxruntime>=1.18", "rapidocr-onnxruntime>=1.3"]`，`ml` 为包含两者的伞形 extra。默认安装不包含。`semantic` 默认 `enabled=false`；内部子开关 `clip_enabled=true`、`aesthetic_enabled=false`、`ocr_enabled=false`。启用某子项但缺依赖时给出中文错误并退出 2，不自动安装。
+- **模型调查与选型**：先不锁死 ViT-B/32。用 97 张语料比较 CLIP ViT-B/32 与 ViT-B/16 的 fp32 / int8 量化版本，评估图文相似度方向（`sd-portrait_172946423827`、`sd-portrait_165507825670` 应低于匹配样本）、批次内相对排序、磁盘、内存与 CPU 耗时，选满足方向且资源最小的组合；记录模型名、revision、量化方式、SHA-256、预处理参数与许可证。美学头先验证与人工 good / bad 标注的相关性，相关性弱则不默认启用。
+- **模型缓存**：`sieve models fetch / list / verify`，下载到 `${XDG_CACHE_HOME:-~/.cache}/pattern-sieve/models/`；`manifest.json` 固定记录来源 URL、SHA-256、文件大小、许可证；下载后校验哈希，`verify` 可重新核对，失败中止；`--mirror`、`--model-dir` 支持镜像与本地离线目录；模型不进 git；只拉模型文件，不上传图片或提示词。
+- **CLIP 文本与评分**：
+  - 文本输入提供三种模式：`full`（`prompt_full` 优先，回退 `prompt_base`）、`stripped`（去掉 `no shadow / no gradients / border-free` 等否定约束）、`structured`（用 `PromptFields` 拼 caption，如 `flat print seamless pattern of eucalyptus branch, dusty blue, double-layer border`）。默认模式在 97 张上对比后选定，写入配置与报告。
+  - 检测 77 token 截断，记录 `truncated=true` 与 token 数；可选分段取最大相似度或截断策略，写入 evidence。
+  - 除原始 cosine 外提供批次内相对排名 / z-score；阈值默认保守；evidence 记录文本 query、模式、token 数、截断标志与模型 ID。
+  - 图像预处理固定短边 512 的 RGB 输入，alpha 先在白底合成，CLIP resize / normalize 参数写入代码与报告。
+- **美学分**：CLIP 图像特征上的 LAION aesthetic predictor 线性头，输出 1 到 10 分。存在域外偏差（通用照片审美不等于平铺图案质量），默认 `aesthetic_enabled=false`；用人工 good / bad 校准同向后再启用；启用后仅 warn，不 fail；阈值保守并记录到 `calibration.md`。
+- **OCR**：RapidOCR ONNX，默认 `ocr_enabled=false`；最小文本框面积与置信度阈值过滤装饰性字符误报；evidence 返回文本框数与文本片段；懒加载，不开启不加载；依赖放独立 `ocr` extra。
+- **NSFW**：不纳入 T10 首轮，只在接口与待定清单保留扩展位。
+- **模块**：新增 `models.py`（缓存路径、下载、校验、加载、session 复用、线程数上限）与 `dimensions/semantic.py`（`@register("semantic")`，`DEFAULT_CONFIG` 默认 `enabled=false` 与上述子开关；阈值走同一套配置合并与报告机制）。首版结构里不预建这两个文件。
+- **性能**：图像推理小 batch（默认 4，可配，控制 CPU 吞吐与内存）；文本 embedding 按唯一 prompt 缓存；session 复用；CLIP / OCR / 美学头按需懒加载；在 97 张上记录耗时与峰值内存写入 `calibration.md`。
+- **规则与聚合**：图文相似度低 → warn；美学分低 → warn（需先校准）；OCR 检出文字 → warn。给 `Level` 增加 `info`，聚合只认 fail / warn；`semantic` 各子项支持 `affects_verdict`（默认 true；false 时 flag 记 `info`，不参与 verdict）。每条 flag 带 evidence；阈值写入 `calibration.md`；报告记录模型 manifest 哈希、选型结果与文本模式。
+- **测试补充**：长提示词截断、非正方形 / 带 alpha 预处理、manifest 哈希不符、缓存目录只读、离线缓存可用、假 embedding 融合逻辑单测；真实模型推理放 `pytest -m ml`；重复运行分数一致（容差 1e-4）。
+- **验收**：默认 `pytest` 不依赖网络与模型；缺依赖 / 缺模型 / 哈希不符报中文错误 exit 2；`pytest -m ml` 在模型已缓存时通过；对 97 张产出相似度与选型对比结果、耗时与峰值内存；`sd-portrait_172946423827`（`clouds, off-white base`）与 `sd-portrait_165507825670`（`rainbow, warm rust`）的图文相似度低于匹配样本并记录数值与排名；美学分在有人工标注或启用后记录分布与相关性；有文字时 OCR 能报出；T11 可读取 semantic measures。
 
 ## Phase 1.5 / T11：提示词闭环优化（已登记，待开始）
 
@@ -425,7 +430,12 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 | `apply` 误搬 / 搬过期文件 | 文件被放到错误位置 | 默认 dry-run；`--yes`；搬运前 SHA-256 校验；只搬不删；写 `mapping.tsv`；同名不覆盖 |
 | `venv` 缺 ensurepip | 安装失败 | 用 `pip --break-system-packages -e '.[dev]'`；README 写清；兜底 `PYTHONPATH=src` |
 | pip 下载 numpy 超时（实测 ReadTimeoutError） | 依赖装不上，T1 卡住 | 重试 `--timeout 120 --retries 5`；`-i` 换镜像或本地 wheel 离线安装；不依赖 sudo |
-| 二期模型下载受限或体积大 | T10 失败或耗时 | 默认关闭不影响首版；`--mirror` 或本地目录；模型不进 git；缺模型报错退出 |
+| 二期模型下载受限或体积大 | T10 失败或耗时 | 默认关闭不影响首版；`--mirror` / `--model-dir` 本地目录；模型不进 git；缺模型或哈希不符报错退出 |
+| CLIP 模型 / 量化选型失准 | 相似度方向不对或资源浪费 | 先做 ViT-B/32 与 ViT-B/16、fp32 与 int8 对比；按 97 张得分方向与资源选型；manifest 固定模型版本与哈希 |
+| 长提示词截断、否定约束干扰 CLIP | 相似度虚低或失真 | 三种文本模式 `full / stripped / structured` 对比；检测并记录 token 截断；evidence 记录文本 query 与模式 |
+| LAION 美学头域外偏差 | 平铺图案被误判低分 | 默认 `aesthetic_enabled=false`；用人工 good / bad 校准同向后启用；只 warn；阈值保守 |
+| OCR 误报装饰性字符、依赖重 | review 噪声或安装体积大 | 独立 `ocr` extra；默认关闭；最小文本框面积与置信度阈值；懒加载；evidence 给出文本片段 |
+| semantic warn 让 review 更满 | keep 进一步减少 | 阈值保守；子项 `affects_verdict=false` 时记 info 不参与 verdict；先观察分布再决定是否计入 |
 
 ## Commit strategy
 - 每个 todo 一个 commit：首版 T1 到 T9 共 9 个，二期 T10 为可选第 10 个；Conventional Commits：`type(scope): summary`。
@@ -443,7 +453,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - [x] 阈值默认值集中在代码内，`sieve.toml` 只做覆盖；未知配置键报错；报告记录 `config_hash`。
 - [x] `scan` 前后源目录文件列表与文件 SHA-256 完全一致；`-o` 指向源目录内部被拒绝。
 - [x] README 与 AGENTS.md 就位，命令可复制即用。
-- [ ] （二期 T10，可选）`sieve models fetch` 校验哈希并缓存模型；`enabled=true` 时 `semantic` 维度输出图文相似度、美学分与 OCR 告警；默认安装与默认测试不受影响。
+- [ ] （二期 T10，可选）`sieve models fetch / verify` 校验哈希并缓存模型；模型选型、文本模式与资源基准记录在 `calibration.md`；`enabled=true` 时按子开关输出图文相似度、美学分与 OCR 告警，支持 `info` 不参与 verdict；默认安装与默认测试不受影响。
 
 ## 待补充的验证样本（已记录，后续可由用户提供）
 
