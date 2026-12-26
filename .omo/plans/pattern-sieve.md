@@ -763,68 +763,78 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 2. 前端字段注册表、单个弹窗组件、接入四个输入框，`node --check`。
 3. README / AGENTS / 计划补充，跑默认与 ml 测试，提交。
 
-## T13：CLI 全功能 UI 覆盖（待实现，约 2 到 3 天）
+## T13：CLI 全功能 UI 覆盖（待实现，约 2.5 到 3 天）
 
-**目标**：做到“CLI 有的，UI 都能做”，CLI 与 UI 共用 service 层、参数 schema、默认值、状态文件与安全策略；不新增 CLI 之外能力，不维护两套业务逻辑。`serve` 启动参数（`--labels / --port / --allow-root / --thumb-cache-max-mb`）是唯一明确例外。
+**目标**：做到“CLI 有的，UI 都能做”，CLI 与 UI 共用 service 层、参数 schema、默认值、状态文件与安全策略；不新增 CLI 之外能力，不维护两套业务逻辑。`serve` 启动参数（`--labels / --port / --allow-root / --thumb-cache-max-mb`）是唯一明确例外。**非目标**：远程 SD、云鉴权、多用户、CDN、前端构建链、像素级视觉复刻。
 
 **现状与缺口（按代码实际盘点）**：
 
 - 已有 UI/API：筛选/分页/标注/备注/批量/移动/undo、collect 预览与撤销、冲突解决/忽略、scan 最小任务、路径选择弹窗、导出 labels；API 为 `/api/state|items|action|undo|conflicts*|collect/*|fs/list|jobs/scan`。
 - 缺失 UI：完整 scan 选项与配置校验预览、apply、models list/fetch/verify、T11 三命令、triage `import / import-labels / export-labels --bom/-o / export-validation / verify-validation / migrate-annotation / conflicts 显式参数`、collect 高级参数、`--version/--help/--print-config` 与任务历史。
-- 现有 T12 页面与 API 必须保留；T13 在现有原生单页上扩展侧栏与页面，不推倒重写。
+- 现有 T12 页面与 API 必须保留；T13 在现有原生单页上扩展侧栏与页面，不推倒重写、不改 T12 路由行为。
 
 **服务层与参数 schema**：
 
-- 新增 `src/pattern_sieve/services.py`（可拆 `service_scan.py` 等，但业务复用现有模块），请求 dataclass 与 `from_mapping(payload)` 校验：
+- 新增 `src/pattern_sieve/services.py`（按需拆 `service_*.py`，业务复用现有模块），请求 dataclass + `from_mapping(payload)` 统一校验：
   - `ScanRequest` + `run_scan` / `scan_config_preview`：配置加载、`out` 不能位于扫描源、`--print-config` 只预览不写报告、`only_failed`、`quiet`、汇总与 report 路径。CLI `scan`、`/api/jobs/scan`、`/api/scan/config-preview` 共用。
-  - `ApplyRequest` + `preview_apply` / `execute_apply`：report/dest/verdict/yes；dry-run 返回计划与跳过原因；execute 复用 `mover` 的 SHA 校验、重名加序号、不覆盖、不删除；预览返回 `plan_hash`（reports 列表、目标目录、verdict、文件 sha/目标的稳定哈希），UI commit 必须回传，计划变化返回 409 `plan_drift`。
-  - `ModelsListRequest / ModelsFetchRequest / ModelsVerifyRequest`：封装 `only/mirror/model_dir/force/quiet`；结果包含状态表、进度、错误与等价退出码；fetch 只能显式触发。
+  - `ApplyRequest` + `preview_apply` / `execute_apply`：report/dest/verdict/yes；dry-run 计划和跳过原因；execute 复用 `mover` 的 SHA 校验、重名加序号、不覆盖、不删除；预览返回 `plan_hash`（report 路径/大小/内容哈希、dest、verdict、计划文件 sha/目标的稳定哈希），commit 必须回传，变化返回 409 `plan_drift`。
+  - `ModelsListRequest / ModelsFetchRequest / ModelsVerifyRequest`：封装 `only/mirror/model_dir/force/quiet`；结果包含状态表、进度、错误与等价退出码。`models.fetch_models` 增加向后兼容的可选 `should_cancel` 回调，取消时停止后续文件并尽量中断当前流；CLI 不传时行为不变。
   - `PromptReportRequest / PromptVariantsRequest / CompareRequest`：复用 T11 `build_prompt_report`、`generate_variants`、`compare_reports` 与 writers。
   - `Triage*Request`：复用 T12 store、import/import-labels/export/export-validation/verify-validation/migrate/conflicts/collect。
-- `src/pattern_sieve/ui_coverage.py` 为覆盖矩阵唯一来源：每行 `{command, option, service_field, api_endpoint, ui_page, ui_control, startup_only?}`，覆盖所有 Click/Typer 命令与选项。测试用 `typer.main.get_command(app)` 遍历命令树核对，缺命令/选项/UI 控件即失败；HTML 控件带 `data-cli-command` / `data-cli-option` 标记，文档由矩阵生成。
-- CLI 现有输出/退出码向后兼容；CLI 改为调用 service；新增 service 单测与 CLI 冒烟。
+- `src/pattern_sieve/ui_coverage.py` 为覆盖矩阵唯一来源：每行 `{command, option, service_field, api_endpoint, ui_page, ui_control, startup_only?}`，覆盖所有 Click/Typer 命令与选项。`tests/test_t13_coverage.py` 用 `typer.main.get_command(app)` 遍历命令树核对；HTML 控件带 `data-cli-command` / `data-cli-option` 标记；文档由矩阵生成，不手工复制。
+- CLI 现有输出/退出码向后兼容；CLI 改为调用 service；service 与 CLI 两条路径都有测试，默认值一致性由测试校验（Typer 默认值 vs dataclass 默认值）。
 
 **任务与 API 约定**：
 
-- 扩展 `triage_jobs.py` 通用 JobManager：`kind`（`scan | models-fetch | prompt-report | apply | collect`）、`params` 摘要（不存 token/敏感值）、`artifacts`、`exit_code`；保留现有 scan 字段。单 worker FIFO、幂等提交、取消、重启标 interrupted、最多 50 条。
-- 统一错误 `{ok:false, code, message, details?}`；HTTP 状态与 CLI 退出码映射（参数 400/2，越权 403/2，冲突或缺少 confirm 409/2，不存在 404/2，过大 413/2；模型 verify 失败保留 CLI 的非零码），在 service 结果里显式给 `exit_code`。
+- 推进 `triage_jobs.py` 通用化：`kind` 为 `scan | models-fetch | prompt-report`（可能耗时的任务），job JSON 增加 `kind/params/artifacts/exit_code`，保留现有 scan 字段；单 worker FIFO、幂等提交、取消、重启标 interrupted、最多 50 条。**取舍**：`apply commit` 与 `collect commit/undo` 保持同步事务端点与 T12/CLI 现有语义（通常秒级且依赖 plan_hash/revision 一致性），不强行放进 job 队列；`prompt-report` 走 job，`compare`/`prompt-variants` 数据量小保持同步。
+- 统一错误 `{ok:false, code, message, details?}`；HTTP 状态与 CLI 退出码对应（参数 400/2，越权 403/2，冲突或缺少 confirm 409/2，不存在 404/2，过大 413/2；模型 verify 失败保留 CLI 的非零码）；service 返回显式 `exit_code`。
 - 路由：
-  - `GET /api/about`：版本、帮助文本摘要、`config_hash`、`model_manifest_hash`、`allowed_roots`、命令 schema 摘要。
-  - `POST /api/config/preview`：接受 allow-root 内 `config_path` 或 `config_text`，只解析 TOML 返回合并配置/`config_hash`/错误，**不写文件**。
-  - `POST /api/scan/config-preview`：`--print-config` UI 预览（可含配置文本），不启动 job、不写报告。
-  - `POST /api/jobs/scan` 向后兼容并扩展 `only_failed/quiet/config`；`POST /api/jobs/models-fetch`、`/api/jobs/prompt-report`、`/api/jobs/apply`、`/api/jobs/collect`（若操作快可同步返回同结构，但长操作统一 job）；`POST /api/apply/preview` 返回 `plan_hash`，`POST /api/apply/commit` 强制 `yes=true` + `plan_hash`。
-  - `GET/POST /api/models/list|verify`（同步只读）与 `/api/jobs/models-fetch`（显式确认后）。
-  - `POST /api/prompt/report|variants|compare`（同步或 job，返回 artifacts）；`GET /api/artifacts/<job_id>/<name>` 只允许 job/命令登记过的 `artifacts` 且 realpath 在 allow-root 内，禁止任意文件读取。
+  - `GET /api/about`：版本、帮助摘要、`config_hash`、`model_manifest_hash`、`allowed_roots`、命令/参数 schema 摘要与覆盖矩阵摘要。
+  - `POST /api/config/preview`：accept allow-root 内 `config_path` 或 `config_text`，只解析 TOML 返回合并配置/`config_hash`/错误，**不写文件**；`POST /api/scan/config-preview` 对应 `--print-config`，不启动 job、不写报告。
+  - `POST /api/jobs/scan`（兼容旧字段，扩展 only_failed/quiet/config）、`POST /api/jobs/models-fetch`、`POST /api/jobs/prompt-report`；`GET /api/jobs`、`/api/jobs/<id>`、`/api/jobs/<id>/cancel` 沿用。
+  - `POST /api/apply/preview` 返回计划 + `plan_hash`；`POST /api/apply/commit` 必须 `yes=true` + `plan_hash`。
+  - `GET/POST /api/models/list|verify`（同步只读/校验）与 `/api/jobs/models-fetch`（显式确认后）。
+  - `POST /api/prompt/report`（启动 job 或返回现有 job）、`/api/prompt/variants`（同步）、`/api/prompt/compare`（同步），返回 artifacts。
+  - `GET /api/artifacts/<job_id>/<name>`（以及同步命令产物的登记 token/路径映射）：只能下载登记过的 artifacts，realpath 必须在 allow-root，禁止任意文件读取与目录穿越。
   - T12 补齐：`/api/triage/import`（report 或 source-buckets、workdir、latest、move、yes）、`/api/triage/import-labels`（source、revision）、`/api/triage/export-labels`（out、bom）、`/api/triage/export-validation`、`/api/triage/verify-validation`、`/api/triage/migrate-annotation`、`/api/triage/move`、`/api/triage/undo`（action 可选）；collect 扩展 `to/count/strategy/seed/max_per_prompt/min_per_verdict/max_bytes/undo/batch/yes`。
-  - 现有 T12 API 行为与状态码保持（`/api/state`、`items`、`action`、`undo`、`conflicts`、`collect/*`、`fs/list`、`jobs/scan`）。
-- 安全统一：所有新路径 `realpath` 必须在 allow-root，符号链接逃逸拒绝；危险动作服务端强制 `yes/confirm`（apply commit、models fetch、force、collect commit/undo、variants overwrite、import move、migrate）；不删除文件、不自动下载模型、不调用远程 SD、不改冻结 annotation。
+  - 现有 T12 API 行为与状态码保持；新路由沿用 token/cookie、Host/Origin/CSRF、CSP nonce、no-store、`/api/fs/list` 路径弹窗与 `--allow-root`。
+- 安全统一：所有新路径 `realpath` 必须在 allow-root，符号链接逃逸拒绝；危险动作服务端强制 `yes/confirm`（apply commit、models fetch/force、collect commit/undo、variants overwrite、import move、migrate）；不删除文件、不自动下载模型、不调用远程 SD、不改冻结 annotation；artifact 只登记白名单。
 
 **逐页面契约**：
 
-1. **扫描**：root 目录、out 目录（可新建子目录）、config 文件选择、配置文本/预览面板（`--print-config`、只读校验、显示合并配置与 hash）、`--only-failed`、`--quiet` checkbox、启动/取消按钮；job 显示进度、完成统计与 `report.json/tsv/review.html` 下载；校验错误中文提示与退出码。默认值与 CLI 一致。
-2. **审阅与标注**：保留现有工作台全部功能（筛选/搜索/排序/批量/键盘/备注/undo/collect/冲突/导出），补齐：导出标签到 allow-root 路径 + `--bom` 选项；`import-labels`（源文件选择、revision、确认后导入）；旧桶/报告导入（workdir、report 或 source-buckets、`--latest`、`--move`、默认 dry-run 预览、`--yes` 执行）；三桶 move 表单（workdir、目标桶、文件名列表、`--with-label`、`--revision`、dry-run 预览/确认）；`migrate-annotation`（dry-run + 确认）；`export-validation`（name/labels/splits/require-binary/copy-images，先 dry-run 预览再确认）；`verify-validation`（版本目录选择显示校验结果）；`undo --action`（显示最近动作并选择）。所有写操作沿用 T12 原子/备份/If-Match/冲突逻辑，冻结目录拒绝移动。
-3. **候选采集**：现有预览/确认/撤销 + 高级选项 `to`（annotation 目录校验只读）、`max-per-prompt`、`min-per-verdict`、`max-bytes`、strategy/count/seed 全部暴露；`--undo` 需要 batch 与确认；确认弹窗显示选中数、总大小、目标与冻结状态；`to` 路径不能写非 annotation。
-4. **归档搬运**：report 文件、dest 目录（可新建子目录）、verdict `both/reject/review`；先 dry-run 预览表（文件、源、目标、verdict、跳过原因、总字节）；commit 需要确认弹窗（数量/目标/哈希摘要）并回传 `plan_hash`；成功后显示移动统计与 `mapping.tsv` 下载；不删除、不覆盖同名（加序号）、SHA 重算失败拒绝整批。
-5. **模型管理**：状态表（model、status、size、path、error；覆盖 ok/cached/missing/bad/bundled/missing_extra）；`--only`/`--model-dir` 过滤；verify 同步显示每项结果与退出码；fetch 表单含 `--only`、`--mirror`（只接受 http/https，提示网络来源）、`--model-dir`（allow-root 本地源）、`--force`（额外确认）、`--quiet`；显式确认后启动 job，显示进度与结果；页面加载不自动下载。
-6. **提示词分析**：三个子面板：
-   - prompt-report：reports 多文件列表（可增删）、labels、out、min-support、splits、运行/进度；展示基线/good 率摘要；下载 JSON/TSV/MD。
-   - prompt-variants：prompt-report 文件、out、base 来源（默认/单条/文件）、max-base、overwrite（二次确认）；运行后展示 written/skipped 表、manifest/variants.tsv/README/suggested-commands 与 prompt 文件下载。
-   - compare：before/after report、before/after labels（可选）、out；展示 verdict/flag/measures/标签差值与 CI 表；下载 JSON/TSV/MD。
-   - 不显示“自动生成/远程运行”按钮；suggested commands 只读展示。
-7. **配置与关于**：版本号、help/命令摘要、`config_hash`、`model_manifest_hash`、allowed roots、`--print-config` 预览面板（同 config preview，不写盘）、README/计划路径说明、任务历史（kind/status/time/exit_code，查看结果与 artifacts，取消运行中任务，最多 50 条，重启后仍可查）。
+1. **扫描**：root 目录、out 目录（可新建子目录）、config 文件选择、配置文本/预览面板（`--print-config` 只读预览、合并配置与 hash）、`--only-failed`、`--quiet`、启动/取消按钮；job 显示进度、完成统计与 `report.json/tsv/review.html` 下载；错误中文提示与退出码。默认值与 CLI 一致。
+2. **审阅与标注**：保留现有工作台全部功能（筛选/搜索/排序/批量/键盘/备注/undo/冲突/collect/导出），补齐：导出标签到 allow-root 路径 + `--bom`；`import-labels`（源文件、revision、确认）；旧桶/报告导入（workdir、report 或 source-buckets、`--latest`、`--move`、dry-run 预览、`--yes`）；三桶 move 表单（workdir、目标桶、文件名、`--with-label`、`--revision`、dry-run/确认）；`migrate-annotation`（dry-run/确认）；`export-validation`（name/labels/splits/require-binary/copy-images，先预览再确认）；`verify-validation`；`undo --action`（动作列表选择）。全部沿用 T12 原子/备份/If-Match/冻结规则。
+3. **候选采集**：现有预览/确认/撤销 + 高级选项 `to`（必须 annotation）、`max-per-prompt`、`min-per-verdict`、`max-bytes`、strategy/count/seed；撤销量批次；确认弹窗显示选中数、总字节、目标与冻结状态。
+4. **归档搬运**：report、dest 目录（可新建子目录）、verdict `both/reject/review`；dry-run 预览表（源/目标/verdict/跳过原因/总字节）；commit 二次确认（数量/目标/哈希摘要）并回传 `plan_hash`；成功后显示统计与 `mapping.tsv` 下载；不删除、不覆盖同名、SHA 校验失败拒绝整批。
+5. **模型管理**：状态表（model/status/size/path/error，覆盖 ok/cached/missing/bad/bundled/missing_extra）；`--only`/`--model-dir` 过滤；verify 同步结果与退出码；fetch 表单 `--only`、`--mirror`（仅 http/https，提示网络来源）、`--model-dir`（allow-root 本地源）、`--force`（额外确认）、`--quiet`；显式确认后启动 job，显示进度与结果；页面加载不自动下载。
+6. **提示词分析**：三个子面板：prompt-report（reports 多文件、labels、out、min-support、splits；摘要 + JSON/TSV/MD 下载）；prompt-variants（prompt-report、out、base 三种来源、max-base、overwrite 二次确认；written/skipped 表与 manifest/README/suggested-commands/prompt 文件下载）；compare（before/after report、before/after labels、out；verdict/flag/measures/标签差值与 CI 表；JSON/TSV/MD 下载）。不提供自动生成/远程运行按钮。
+7. **配置与关于**：版本、help/命令摘要、`config_hash`、`model_manifest_hash`、allowed roots、`--print-config` 预览（不写盘）、README/计划路径说明、任务历史（kind/status/time/exit_code，查看结果/artifacts、取消运行中任务，最多 50 条，重启后仍可查）。
 
-**实现结构**：
+**实现结构**：新增 `services.py`、`ui_coverage.py`；扩展 `triage_jobs.py`、`triage_server.py`（路由 + 原生 HTML/JS 侧栏页面）、`cli.py` 改调 service。前端保持原生 HTML/CSS/JS，无构建链/CDN；复用路径弹窗、确认对话框、job 轮询/恢复、artifact 下载 helper；hash 路由刷新保留页面。
 
-- 新模块：`services.py`（请求/服务）、`ui_coverage.py`（矩阵）；扩展 `triage_jobs.py`、`triage_server.py`（路由 + 原生 HTML/JS 侧栏页面）、`cli.py` 改调 service。
-- 前端保持原生 HTML/CSS/JS，无构建链/CDN；复用路径弹窗、确认对话框、job 轮询/恢复、artifact 下载 helper。hash 路由切换页面，刷新保留页面。
+**实施顺序与提交（每阶段默认测试通过）**：
 
-**测试与验收**（默认离线，不写真实语料/模型/网络）：
+1. **阶段 A 服务层与矩阵**：抽 `services.py`、CLI 改调 service、`ui_coverage.py` + `test_t13_coverage.py`、job 通用化与 `fetch_models should_cancel`；现有 136 默认测试与 8 ml 不变。提交：service/CLI 重构；matrix/job 测试。
+2. **阶段 B 基础页面与 API**：`/api/about`、config preview、scan 完整页、apply 页、models 页 + 对应 HTTP/service 测试；artifact 白名单与下载；提交分 API 与页面/测试。
+3. **阶段 C 提示词与审阅工具**：prompt 三面板、T12 缺失表单、collect 高级参数、配置/关于/任务历史；HTTP/UI 测试；提交分开。
+4. **阶段 D 验收与文档**：T13 覆盖矩阵生成文档、README/AGENTS/计划更新、可选浏览器 smoke（共享 Playwright）与证据；只跑默认/ml + 可选浏览器，不把真实语料/模型/网络写入测试。
 
-- `tests/test_t13_coverage.py`：Typer/Click 命令树 vs 覆盖矩阵 vs UI HTML `data-cli-*` 控件三方一致；`serve` 启动选项显式例外；CLI 默认值/service 默认值一致。
-- `tests/test_services.py`：scan（print-config 不写报告、out 禁止在源内、only-failed/quiet）、apply（dry-run 不写、plan_hash、yes 才移动、重名/SHA 失败）、models list/verify（用 fake 状态/本地 model-dir，不联网；fetch 用 fake 下载函数或 monkeypatch）、prompt 三服务、triage 工具服务；每个 service 返回 `exit_code`。
-- `tests/test_t13_api.py`：about、config preview 不写文件、所有新 job 进度/取消/重启 interrupted/幂等、apply 缺 confirm/plan_drift 409、models fetch 缺 confirm 409、artifact 白名单与越界拒绝、T12 旧路由回归、冻结 annotation 拒绝、路径 allow-root 与符号链接拒绝、错误结构/退出码。
-- CLI 兼容测试：现有 CLI 测试全部通过；service 与 CLI 结果一致（参数默认/错误码/输出产物）。
-- 可选真实浏览器验收：沿用 `.omo/tools/t12_live_browser.py` 的共享 Playwright 模式增加 T13 页面 smoke（默认 pytest 不依赖浏览器）；截图与结果写 `.omo/evidence/t13-live-*`，缺浏览器时记录跳过。
+**验收门槛**：
+
+- **G1 覆盖**：自动化矩阵测试证明所有 CLI 命令/选项（除 serve 启动选项）都有 service 字段、API 与 UI 控件；无遗漏、无幽灵项；CLI 与 service 默认值一致。
+- **G2 共享与兼容**：CLI 与 UI 调同一 service；现有 CLI 输出/退出码兼容，现有 T12 路由与测试全部通过；无重复业务逻辑。
+- **G3 页面**：7 个侧栏页面可用，刷新保持当前页；既有 T12 功能回归通过；危险动作均有服务端强制确认（绕过 UI 直接请求也 409）。
+- **G4 安全**：所有新路径 allow-root/符号链接校验；artifact 白名单；冻结 annotation 只读；不删除、不自动下载模型、不访问远程 SD；符号链接/越界/缺 confirm 测试通过。
+- **G5 任务与结果**：scan/models-fetch/prompt-report job 进度、取消、幂等、重启 interrupted、最多 50 条；同步 apply/collect 保持事务与 revision/plan_hash；结果与 artifacts 刷新后可查。
+- **G6 验证与文档**：默认 pytest（136 + 新增）与 `-m ml`（8）通过，离线、无模型下载、无真实语料；可选浏览器 smoke 有 pass/fail 或明确环境跳过记录；README/AGENTS/计划/覆盖矩阵文档更新。
+
+**风险与缓解**：
+
+- 范围大：严格按 A→D 阶段交付，每阶段可单独验证；不重写 T12 页面；若工期紧先保证 CLI/UI 覆盖矩阵与后端测试，不跳过安全/确认测试。
+- Typer/Click 内省差异：矩阵测试以 Click 命令树为准，忽略 `--help`/隐藏参数；例外仅 `serve` 启动参数，写测试固定例外表。
+- 模型 fetch 网络/耗时：默认测试用 fake/本地 model-dir，不联网；fetch 走 job + 可取消；UI 提示网络来源并强制确认。
+- 配置编辑：只做解析/预览，不新增写配置文件能力，避免越权写盘。
+- 真实浏览器不可用：默认测试不依赖 Playwright；可选 smoke 缺浏览器时记录跳过，不伪造结果。
 
 **边界**：不新增 CLI 之外功能；不引入远程 SD、云端鉴权、多用户、CDN、前端构建链；不改变 T10/T11/T12 安全边界；不自动下载模型、不自动生成图片、不搬运或删除未确认文件。
 
