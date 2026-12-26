@@ -1,0 +1,54 @@
+# pattern-sieve 可选覆盖配置
+# 用法：sieve scan <目录> --config sieve.toml -o <输出目录>
+# 不传 --config 时不会自动读取本文件，只使用代码内置默认值。
+
+[semantic]
+enabled = true
+
+# semantic 子开关（默认已全部打开）
+clip_enabled = true
+aesthetic_enabled = true
+ocr_enabled = true
+
+# 默认全部是 info，只展示，不改 keep / review / reject。
+# 想让某一项参与 verdict 判断时，把对应项改为 true：
+clip_affects_verdict = false
+aesthetic_affects_verdict = false
+ocr_affects_verdict = false
+
+# 模型与评分参数（默认值）
+clip_model = "clip_vit_b32_quantized"
+aesthetic_model = "aesthetic_laion_vit_b_32"
+clip_text_mode = "full"
+clip_threshold = 0.22
+clip_threshold_mode = "absolute"
+aesthetic_threshold = 4.5
+batch_size = 4
+intra_op_num_threads = 4
+
+# OCR（实验性）
+ocr_min_text_box_area_ratio = 0.01
+ocr_min_confidence = 0.7
+ocr_min_chars = 2
+ocr_max_snippets = 5
+
+# 其他维度默认保持内置配置；需要时再按下面的键名覆盖：
+# [technical]
+# luma_std_fail = 7.0
+# hist_peak_fail = 0.45
+# low_contrast_warn = 16.0
+# blur_p99_warn = 5.0
+# noise_warn = 15.0
+#
+# [layout]
+# sparse_coverage_warn = 0.65
+# frame_strength_min = 4.0
+# gradient_warn = 20.0
+#
+# [palette]
+# base_distance_warn = 24.0
+#
+# [duplicates]
+# dhash_max = 10
+# color_delta_max = 10.0
+# zmad_max = 0.15
