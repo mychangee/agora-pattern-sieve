@@ -574,16 +574,72 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - 用临时工作区加固定小夹具（合成图片、小 report、预置缺失/未知/sha 变化/目录不一致冲突），启动 `sieve triage serve`，用 `control-ui` 在真实浏览器走：筛选/搜索/分页、单张 G/B/U、备注、批量选择与 Shift 连选、全选当前筛选、批量标注、review→reject 与 keep→reject 移动、整批 undo、collect 预览/确认/撤销、冲突解决与忽略（含 409 重载提示）、scan job 启动/进度/取消/刷新恢复、只读移动拒绝、键盘 G/B/U/Z。
 - 每个场景保存截图 `.omo/evidence/t12-live-<scenario>.png`，并写 `.omo/evidence/t12-live-report.md`：场景、预期、实际、pass/fail、浏览器控制台报错、服务端日志摘要。本机缺浏览器或技能不可用时明确记录跳过原因，不伪造截图或结果。默认 pytest 仍不依赖浏览器与外网。
 
-### 8. 路径选择弹窗（UI 文件/目录浏览，T12 后续增强）
+### 8. 路径选择弹窗（UI 文件/目录浏览，T12 后续增强，约 0.5 到 0.75 天）
 
-- **范围**：当前工作台需要路径输入的位置全部增加“浏览”按钮，保留手输/粘贴。字段与模式：`scan-root` 选已存在目录；`scan-out` 选已存在目录或当前目录下新建子目录名；`scan-config` 选 `.toml` 文件（可清空）；`report-path` 选 `.json` 文件。CLI 参数不变；T13 的 scan / apply / prompt 等路径控件后续复用同一组件。
-- **原因**：浏览器拿不到服务端绝对路径，原生 `showDirectoryPicker`、`webkitdirectory` 与服务端 zenity/Tk 对话框分别存在无绝对路径、只能选文件、无桌面阻塞等问题。采用服务端受限目录浏览弹窗最贴合本地工作台与 `--allow-root` 边界。
-- **API**：新增 `GET /api/fs/list?path=<dir>&mode=dir|file|any&hidden=0|1`。返回 `{ok, root, path, parent, roots, entries: [{name, path, type: dir|file}], truncated}`。不提供新建目录或读取文件内容的 API；`scan-out` 新目录由 job 运行时创建。
-- **安全**：路径 `realpath` 后必须落在某个 `--allow-root` 内；越界返回 403 `path_not_allowed`；符号链接目标越界时跳过/拒绝；条目上限 2000，超出返回 `truncated`；需要现有认证，沿用 Bearer/cookie、Host 校验与 no-store；选中路径在 job/collect 提交时仍按现有白名单规则重新校验。
-- **UI**：每个字段旁“浏览”按钮；弹窗包含允许根快捷入口、面包屑、上一级（到根后禁用）、目录优先列表、选择当前目录/文件、隐藏文件开关、`scan-out` 新建子目录名。使用原生 `<dialog>` 或等价无障碍结构，支持 Tab/Enter/Escape，显示中文错误。记住上次浏览目录（localStorage，不存 token）。
-- **测试与验收**：API 测试覆盖认证、根内浏览、目录优先排序、根外与 `..` 穿越与符号链接逃逸拒绝、secret/隐藏过滤、截断、选中路径提交后仍受原有校验；页面脚本用 `node --check`。真实浏览器仍按第 7 项的环境条件执行或记录跳过。
-- **实施顺序**：后端列表函数与 API + 安全测试 → 弹窗组件并接入四个字段 → 文档与计划更新。预计半天。
+**目标**：工作台里所有路径输入都能点“浏览”选择，不再手抄绝对路径。**非目标**：不上传文件、不在弹窗里读写内容、不新增 CLI 功能、不引入前端构建链。
 
+**字段注册表**（一套配置驱动，不在各处重复分支）：
+
+| 字段 | mode | 扩展名过滤 | 可清空 | 其他 |
+| --- | --- | --- | --- | --- |
+| `scan-root` | `dir` | 无 | 否 | 必填，必须是已存在目录 |
+| `scan-out` | `dir` | 无 | 是 | 允许新建子目录名；非空目录提交需确认 |
+| `scan-config` | `file` | `toml` | 是 | 选现有文件 |
+| `report-path` | `file` | `json` | 是 | 选现有文件；job 完成后仍可自动回填 |
+
+后端只增加目录/文件浏览能力；选中路径在 `JobManager.submit_scan`、collect 提交时继续按现有 allow-root 与冻结目录规则重新校验，弹窗结果不可信。
+
+#### API 契约（单接口）
+
+`GET /api/fs/list?path=<dir>&mode=dir|file&ext=json,toml&hidden=0|1`
+
+- 响应：`{ok, root, path, parent, roots: [...], entries: [{name, path, type: "dir"|"file"}], truncated}`。只返回名称、解析后的路径、类型，不返回 size/mtime/内容。
+- `mode` 只允许 `dir`（默认）或 `file`；`file` 模式始终返回目录（用于继续导航）加上匹配 `ext` 的文件；`ext` 大小写不敏感、可省略（省略则返回全部文件）；`dir` 模式只返回目录。移除无用的 `any` 模式，减少状态。
+- 不传 `path` 时返回 `roots` 并浏览第一个允许根。允许根嵌套时取包含 `path` 的最深根，`parent` 到该根即 `null`，禁止上跳回父目录。
+- 目录排序：目录优先，`localeCompare` 数字友好排序；隐藏项默认不返回，`hidden=1` 才显示。
+- 错误码：未认证 401；Host 错误 403；路径不在允许根 403 `path_not_allowed`；目录不可读 403 `unreadable_dir`；不存在 404 `dir_not_found`；路径是文件 400 `not_a_directory`；非法 mode/hidden 400 `invalid_query`。
+- 用 `os.scandir` 扫描，最多收集 `MAX_FS_ENTRIES + 1`（默认 2000）项后排序截断，设置 `truncated=true`；大目录不排序全量。
+- 符号链接：对每个条目 `resolve()`；目标落在某个允许根内的目录/文件返回解析后的真实路径与类型；目标越界或解析失败的条目直接跳过。目录只列一层，不递归；不跟随链接递归，避免环。
+- 复用现有认证与安全头（Bearer 或 session cookie、Host 校验、`no-store`、CSP）；GET 无副作用，不需要 CSRF。
+
+#### UI 行为
+
+- 每个字段输入框旁放“浏览”按钮；手输/粘贴仍可用，旁边按字段显示“清空”（可清空字段）。
+- 打开弹窗时的起点：输入值存在且是目录则打开该目录；是文件则打开父目录并高亮该文件；不存在或越界则逐级尝试父目录，最后回退第一个允许根并提示原路径不可用。
+- 弹窗内容：
+  - 允许根快捷键 + 面包屑 + 上一级（到当前根禁用）。
+  - 可粘贴路径的“前往”输入框，走同一个 `/api/fs/list` 校验。
+  - 列表行：单击选中，目录双击或 Enter 进入；文件模式单击文件后“选择此文件”，目录模式用“选择当前目录”。
+  - `scan-out` 额外显示“新建子目录名”输入，只允许单个路径段（拒绝 `/`、`\`、`.`、`..`），回填 `当前目录/名称`；若选中的已有目录非空，提交前弹确认并明确会覆盖 `report.json/report.tsv/review.html`，不删除其余文件。
+  - 隐藏文件开关、“刷新”当前目录。
+- 并发与状态：每次列目录递增 request id 或使用 `AbortController`，忽略过期响应；目录被删除时显示中文错误并提供返回根目录/刷新按钮。弹窗打开时锁定背景焦点，关闭恢复原焦点，Escape 关闭。
+- 记忆：按字段存 `localStorage["sievePicker:<field>"]`，只存目录，不存 token；读取后若已不在允许根或无权限则忽略。
+- 所有 HTML/JS 用现有单文件原生方式与 CSP nonce，继续不引入框架、CDN 或构建步骤。
+
+#### 安全边界
+
+- 目录浏览扩展了“可列名”的表面，但仅限 `--allow-root`；不提供新建/删除/改名的 FS API，`scan-out` 新目录仍由 job 运行时创建。
+- 不返回文件内容；符号链接与 `..` 逃逸在列表与提交两处分别校验，防止列表后链接被替换。
+- 隐藏文件默认不列；错误信息不泄露允许根之外的路径细节。
+- 若用户要选默认根之外的目录，启动 `serve` 时显式加 `--allow-root`；弹窗显示当前允许根列表。
+- `POST /api/jobs/scan` 若 `out` 已存在且非空，要求请求带 `overwrite_out=true`（否则 409 `out_not_empty`）；UI 在选择非空目录时二次确认后带上。该检查只影响 scan 报告输出，不删除任何文件。
+
+#### 测试与验收
+
+- 新增 `tests/test_triage_fs.py`（或并入 server 测试）：
+  - 未认证 401、错误 Host 403、非法 mode/hidden 400。
+  - 根内列目录、目录优先排序、`parent` 正确、嵌套允许根取最深根且根处 `parent=null`。
+  - `..`、根外路径、符号链接指向根外均拒绝或跳过；根内符号链接返回解析真实路径；路径含空格/中文/大小写差异。
+  - `mode=dir` 只出目录；`mode=file` 出目录 + 扩展名匹配文件；隐藏开关；`MAX_FS_ENTRIES` 截断（测试可 monkeypatch 上限）。
+  - 不存在目录 404、文件传作 path 400、无读取权限目录 403（权限测试在能 chmod 的环境执行）。
+  - 选中路径用于 scan job / collect 时仍受原有校验；`out_not_empty` 需 `overwrite_out`。
+- 页面验收：HTML 含四个 `data-picker` 字段与弹窗结构；提取内联脚本 `node --check` 通过。真实浏览器交互按第 7 项的环境条件执行；本机无浏览器时记录跳过，不伪造截图。
+
+#### 实施顺序
+
+1. 后端 `list_directory` 纯函数 + `GET /api/fs/list` + `out_not_empty` 守卫 + 测试。
+2. 前端字段注册表、单个弹窗组件、接入四个输入框，`node --check`。
+3. README / AGENTS / 计划补充，跑默认与 ml 测试，提交。
 
 ## T13：CLI 全功能 UI 覆盖（已登记，待开始）
 
