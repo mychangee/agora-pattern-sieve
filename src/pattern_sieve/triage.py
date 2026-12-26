@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import csv
+import functools
 import hashlib
 import io
 import json
 import os
+import re
 import shutil
+import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,18 +36,30 @@ BUCKETS = ("keep", "review", "reject")
 BUCKET_LABEL = {"keep": "good", "review": "review", "reject": "bad"}
 LABEL_BUCKET = {"good": "keep", "review": "review", "bad": "reject"}
 FROZEN_BASELINE_SPLIT = "baseline-161"
+UNDOABLE_TYPES = ("label", "move", "label_and_move", "import", "conflict_resolve")
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif"}
+VERSION_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+MAX_BACKUPS = 20
 
 
 class TriageError(RuntimeError):
     status = 400
     code = "bad_request"
 
-    def __init__(self, message: str, *, code: str | None = None, status: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        status: int | None = None,
+        details: dict[str, Any] | None = None,
+    ):
         super().__init__(message)
         if code is not None:
             self.code = code
         if status is not None:
             self.status = status
+        self.details = details or {}
 
 
 class ReadOnlyError(TriageError):
@@ -181,6 +197,24 @@ class LabelTable:
     encoding: str
 
 
+def _locked_method(fn):
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        with self.lock():
+            return fn(self, *args, **kwargs)
+
+    return wrapper
+
+
+def _locked_store(fn):
+    @functools.wraps(fn)
+    def wrapper(store, *args, **kwargs):
+        with store.lock():
+            return fn(store, *args, **kwargs)
+
+    return wrapper
+
+
 class TriageStore:
     def __init__(self, root: Path | str, labels_path: Path | str | None = None):
         self.root = Path(root)
@@ -192,7 +226,60 @@ class TriageStore:
         self.collect_log_path = self.root / "collect-log.jsonl"
         self.schema_path = self.meta_dir / "schema.json"
         self.thumb_dir = self.root / ".triage-cache" / "thumbs"
+        self.ignored_path = self.meta_dir / "ignored-conflicts.json"
+        self.jobs_dir = self.meta_dir / "jobs"
         self._lock_path = self.root / ".triage.lock"
+        self._rlock = threading.RLock()
+        self._lock_depth = 0
+        self._lock_handle = None
+        self.max_backups = MAX_BACKUPS
+        self._sha_cache: dict[tuple[str, int, int], str] = {}
+
+    @contextmanager
+    def lock(self):
+        with self._rlock:
+            if self._lock_depth == 0:
+                self._lock_path.parent.mkdir(parents=True, exist_ok=True)
+                handle = self._lock_path.open("a+")
+                try:
+                    try:
+                        import fcntl
+
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                    except (ImportError, OSError):
+                        pass
+                    self._lock_handle = handle
+                except Exception:
+                    handle.close()
+                    raise
+            self._lock_depth += 1
+            try:
+                yield
+            finally:
+                self._lock_depth -= 1
+                if self._lock_depth == 0:
+                    handle = self._lock_handle
+                    self._lock_handle = None
+                    if handle is not None:
+                        try:
+                            try:
+                                import fcntl
+
+                                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                            except (ImportError, OSError):
+                                pass
+                        finally:
+                            handle.close()
+
+    def _cached_sha(self, path: Path) -> str:
+        stat = path.stat()
+        key = (str(path), stat.st_mtime_ns, stat.st_size)
+        cached = self._sha_cache.get(key)
+        if cached is not None:
+            return cached
+        digest = file_sha256(path)
+        self._sha_cache[key] = digest
+        return digest
 
     # --------------------------------------------------------------- utilities
     @property
@@ -237,7 +324,18 @@ class TriageStore:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         target = self.backup_dir / f"{self.labels_path.stem}-{stamp}-{uuid.uuid4().hex[:6]}{self.labels_path.suffix}"
         shutil.copy2(self.labels_path, target)
+        self._prune_backups()
         return target
+
+    def _prune_backups(self) -> None:
+        if not self.backup_dir.is_dir() or self.max_backups <= 0:
+            return
+        files = sorted(
+            (p for p in self.backup_dir.glob(f"{self.labels_path.stem}-*{self.labels_path.suffix}") if p.is_file()),
+            key=lambda p: (p.stat().st_mtime_ns, p.name),
+        )
+        for old in files[: max(0, len(files) - self.max_backups)]:
+            old.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------ labels
     def load_labels(self, labels_path: Path | None = None) -> LabelTable:
@@ -281,47 +379,48 @@ class TriageStore:
         backup: bool = True,
     ) -> str:
         path = Path(labels_path) if labels_path else self.labels_path
-        current = _revision(path)
-        if expected_revision is not None and current != expected_revision:
-            raise ConflictError(
-                "labels.tsv 已被外部修改，请重新载入后再提交",
-                code="external_edit",
-            )
-        # Lock around read-check-write; kept coarse and local-only.
-        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
-        lock = self._lock_path.open("a+")
-        try:
-            try:
-                import fcntl
-
-                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            except (ImportError, OSError):
-                pass
+        with self.lock():
+            current = _revision(path)
+            if expected_revision is not None and current != expected_revision:
+                raise ConflictError(
+                    "labels.tsv 已被外部修改，请重新载入后再提交",
+                    code="external_edit",
+                )
             if self.labels_path.is_file() and backup:
                 self._backup_labels()
             _atomic_write(path, self._serialize_labels(columns, rows))
-        finally:
-            try:
-                import fcntl
-
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
-            except (ImportError, OSError):
-                pass
-            lock.close()
-        return _revision(path)
+            return _revision(path)
 
     # ----------------------------------------------------------------- actions
     def append_action(self, action: dict[str, Any]) -> None:
-        _append_jsonl(self.actions_path, action)
+        with self.lock():
+            _append_jsonl(self.actions_path, action)
 
     def actions(self) -> list[dict[str, Any]]:
         return _read_jsonl(self.actions_path)
 
+    def _consumed_action_ids(self, actions: list[dict[str, Any]] | None = None) -> set[str]:
+        entries = actions if actions is not None else self.actions()
+        consumed: set[str] = set()
+        for action in entries:
+            if action.get("status") == "committed" and action.get("type") == "undo" and action.get("undone_action"):
+                consumed.add(str(action["undone_action"]))
+        return consumed
+
+    def _undoable_actions(self, actions: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+        entries = actions if actions is not None else self.actions()
+        consumed = self._consumed_action_ids(entries)
+        return [
+            action
+            for action in entries
+            if action.get("status") == "committed"
+            and action.get("type") in UNDOABLE_TYPES
+            and action.get("action_id") not in consumed
+        ]
+
     def latest_action_id(self) -> str | None:
-        for action in reversed(self.actions()):
-            if action.get("status") == "committed" and action.get("type") != "undo":
-                return action.get("action_id")
-        return None
+        undoable = self._undoable_actions()
+        return undoable[-1].get("action_id") if undoable else None
 
     def _make_action(
         self,
@@ -345,8 +444,16 @@ class TriageStore:
             action.update(extra)
         return action
 
-    def _run_action(self, action_type: str, items: list[dict[str, Any]], perform, extra=None) -> dict[str, Any]:
-        action = self._make_action(action_type, items, status="intent", extra=extra)
+    def _run_action(
+        self,
+        action_type: str,
+        items: list[dict[str, Any]],
+        perform,
+        extra=None,
+        *,
+        batch_id: str | None = None,
+    ) -> dict[str, Any]:
+        action = self._make_action(action_type, items, status="intent", extra=extra, batch_id=batch_id)
         self.append_action(action)
         try:
             result = perform(action) or {}
@@ -359,6 +466,7 @@ class TriageStore:
         return committed
 
     # --------------------------------------------------------------- migration
+    @_locked_method
     def migrate_annotation(self, *, dry_run: bool = False) -> dict[str, Any]:
         if not (self.root / "labels.tsv").is_file():
             raise NotFoundError(f"找不到 labels.tsv：{self.root / 'labels.tsv'}")
@@ -404,14 +512,95 @@ class TriageStore:
         }
 
     # -------------------------------------------------------------- conflicts
+    def _conflict_id(self, conflict_type: str, filename: str, facts: dict[str, Any]) -> str:
+        canonical = json.dumps([conflict_type, filename, facts], sort_keys=True, ensure_ascii=False)
+        return hashlib.sha1(canonical.encode("utf-8")).hexdigest()[:12]
+
+    def _load_ignored(self) -> dict[str, dict[str, Any]]:
+        if not self.ignored_path.is_file():
+            return {}
+        try:
+            payload = json.loads(self.ignored_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        if isinstance(payload, dict):
+            return {str(k): dict(v) for k, v in payload.items() if isinstance(v, dict)}
+        if isinstance(payload, list):
+            return {str(item.get("id")): dict(item) for item in payload if isinstance(item, dict) and item.get("id")}
+        return {}
+
+    def _save_ignored(self, data: dict[str, dict[str, Any]]) -> None:
+        _atomic_write(self.ignored_path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+    def _add_ignored(self, conflict: dict[str, Any], reason: str = "") -> None:
+        data = self._load_ignored()
+        data[conflict["id"]] = {
+            "id": conflict["id"],
+            "type": conflict["type"],
+            "filename": conflict.get("filename", ""),
+            "sha256": conflict.get("sha256", ""),
+            "reason": reason,
+            "created_at": _now(),
+        }
+        self._save_ignored(data)
+
+    def _remove_ignored(self, conflict_id: str) -> None:
+        data = self._load_ignored()
+        if conflict_id in data:
+            data.pop(conflict_id, None)
+            self._save_ignored(data)
+
+    def _resolved_orphan_ids(self, actions: list[dict[str, Any]] | None = None) -> set[str]:
+        entries = actions if actions is not None else self.actions()
+        consumed = self._consumed_action_ids(entries)
+        resolved: set[str] = set()
+        for action in entries:
+            if (
+                action.get("status") == "committed"
+                and action.get("type") == "conflict_resolve"
+                and action.get("action_id") not in consumed
+                and action.get("resolves_action_id")
+                and action.get("resolution") != "ignore"
+            ):
+                resolved.add(str(action["resolves_action_id"]))
+        return resolved
+
+    def _orphan_state(self, action: dict[str, Any]) -> dict[str, Any]:
+        move_items = [item for item in action.get("items", []) if item.get("from") and item.get("to")]
+        all_pre = True
+        all_post = True
+        can_rollback = True
+        for item in move_items:
+            src = Path(item["from"])
+            dst = Path(item["to"])
+            src_exists, dst_exists = src.is_file(), dst.is_file()
+            if src_exists and not dst_exists:
+                all_post = False
+            elif dst_exists and not src_exists:
+                all_pre = False
+                if item.get("sha256") and file_sha256(dst) != item["sha256"]:
+                    can_rollback = False
+            else:
+                all_pre = False
+                all_post = False
+                can_rollback = False
+        return {
+            "move_items": move_items,
+            "all_pre": bool(move_items) and all_pre,
+            "all_post": bool(move_items) and all_post,
+            "can_rollback": bool(move_items) and can_rollback,
+        }
+
+    @_locked_method
     def reconcile_actions(self) -> list[dict[str, Any]]:
         entries = self.actions()
+        resolved = self._resolved_orphan_ids(entries)
         by_id: dict[str, list[dict[str, Any]]] = {}
         for entry in entries:
             by_id.setdefault(entry.get("action_id", ""), []).append(entry)
         conflicts: list[dict[str, Any]] = []
         for action_id, items in by_id.items():
-            if not action_id:
+            if not action_id or action_id in resolved:
                 continue
             statuses = [entry.get("status") for entry in items]
             if "committed" in statuses or "failed" in statuses:
@@ -419,152 +608,495 @@ class TriageStore:
             last = items[-1]
             move_items = [item for item in last.get("items", []) if item.get("from") and item.get("to")]
             if not move_items or last.get("type") not in ("move", "label_and_move", "import"):
+                facts = {"action_id": action_id, "type": last.get("type", ""), "items": len(last.get("items", []))}
                 conflicts.append(
                     {
+                        "id": self._conflict_id("orphan_action", action_id, facts),
                         "type": "orphan_action",
+                        "filename": action_id,
+                        "sha256": "",
+                        "bucket": "",
                         "action_id": action_id,
                         "detail": "未找到已提交或失败的动作记录",
+                        "items": last.get("items", []),
+                        "facts": facts,
+                        "options": ["mark_failed", "ignore"],
                     }
                 )
                 continue
-            all_done = True
-            all_pending = True
-            for item in move_items:
-                src = Path(item["from"])
-                dst = Path(item["to"])
-                if dst.is_file() and not src.exists():
-                    all_pending = False
-                elif src.is_file() and not dst.exists():
-                    all_done = False
-                else:
-                    all_done = False
-                    all_pending = False
-            if all_done:
+            state = self._orphan_state(last)
+            if state["all_post"]:
                 self.append_action({**last, "status": "committed", "ts": _now(), "result": {"recovered": True}})
-            elif all_pending:
+            elif state["all_pre"]:
                 self.append_action({**last, "status": "failed", "ts": _now(), "error": "rolled_back_on_startup"})
             else:
+                facts = {
+                    "action_id": action_id,
+                    "items": [
+                        {
+                            "from": item.get("from", ""),
+                            "to": item.get("to", ""),
+                            "from_exists": Path(item.get("from", "")).is_file(),
+                            "to_exists": Path(item.get("to", "")).is_file(),
+                        }
+                        for item in move_items
+                    ],
+                }
+                options = ["ignore"]
+                if state["all_pre"]:
+                    options.append("mark_failed")
+                if state["all_post"]:
+                    options.append("mark_committed")
+                if state["can_rollback"]:
+                    options.append("rollback")
                 conflicts.append(
                     {
+                        "id": self._conflict_id("orphan_action", action_id, facts),
                         "type": "orphan_action",
+                        "filename": action_id,
+                        "sha256": "",
+                        "bucket": "",
                         "action_id": action_id,
                         "detail": "动作中断且文件状态不一致",
                         "items": move_items,
+                        "facts": facts,
+                        "options": options,
                     }
                 )
         return conflicts
 
-    def conflicts(self) -> list[dict[str, Any]]:
+    def _detect_conflicts(self) -> list[dict[str, Any]]:
         table = self.load_labels()
         result: list[dict[str, Any]] = []
-        seen: dict[str, int] = {}
+        grouped: dict[str, list[dict[str, str]]] = {}
         for row in table.rows:
-            seen[row["filename"]] = seen.get(row["filename"], 0) + 1
-        for filename, count in seen.items():
-            if count > 1:
-                result.append({"type": "duplicate_filename", "filename": filename, "count": count})
+            grouped.setdefault(row["filename"], []).append(row)
+        for filename, rows in grouped.items():
+            if len(rows) > 1:
+                facts = {
+                    "count": len(rows),
+                    "rows": [
+                        {"label": r.get("label", ""), "sha256": r.get("sha256", ""), "note": r.get("note", "")}
+                        for r in rows
+                    ],
+                }
+                result.append(
+                    {
+                        "id": self._conflict_id("duplicate_filename", filename, facts),
+                        "type": "duplicate_filename",
+                        "filename": filename,
+                        "sha256": rows[0].get("sha256", ""),
+                        "bucket": "",
+                        "detail": f"标签表中出现 {len(rows)} 行同名记录",
+                        "count": len(rows),
+                        "facts": facts,
+                        "options": ["keep_first", "ignore"],
+                    }
+                )
         known: set[str] = set()
         for row in table.rows:
             filename = row["filename"]
             known.add(filename)
             image = self.find_image(filename, row.get("location", ""))
             if image is None:
+                facts = {"location": row.get("location", ""), "sha256": row.get("sha256", ""), "label": row.get("label", "")}
                 result.append(
                     {
+                        "id": self._conflict_id("missing_file", filename, facts),
                         "type": "missing_file",
                         "filename": filename,
+                        "sha256": row.get("sha256", ""),
+                        "bucket": "",
                         "location": row.get("location", ""),
                         "detail": "标签存在但找不到图片",
+                        "facts": facts,
+                        "options": ["remove_label_to_backup", "ignore"],
                     }
                 )
                 continue
-            if row.get("sha256") and file_sha256(image) != row["sha256"]:
+            actual_sha = self._cached_sha(image)
+            if row.get("sha256") and actual_sha != row["sha256"]:
+                facts = {"expected": row["sha256"], "actual": actual_sha, "location": str(image)}
                 result.append(
                     {
+                        "id": self._conflict_id("sha_changed", filename, facts),
                         "type": "sha_changed",
                         "filename": filename,
+                        "sha256": actual_sha,
+                        "bucket": self.bucket_of(image),
                         "expected": row["sha256"],
-                        "actual": file_sha256(image),
+                        "actual": actual_sha,
+                        "location": str(image),
+                        "detail": "文件哈希与标签不一致",
+                        "facts": facts,
+                        "options": ["accept_new_sha", "ignore"],
                     }
                 )
             if not self.frozen:
                 bucket = self.bucket_of(image)
                 label = normalize_label(row.get("label"))
                 if label and bucket in BUCKET_LABEL and LABEL_BUCKET.get(label) != bucket:
+                    facts = {"label": label, "bucket": bucket, "location": row.get("location", "")}
+                    options = ["trust_dir"]
+                    if not self.frozen:
+                        options.append("trust_label")
+                    options.append("ignore")
                     result.append(
                         {
+                            "id": self._conflict_id("label_dir_mismatch", filename, facts),
                             "type": "label_dir_mismatch",
                             "filename": filename,
-                            "label": label,
+                            "sha256": row.get("sha256", ""),
                             "bucket": bucket,
+                            "label": label,
+                            "location": str(image),
+                            "detail": "标签与所在桶不一致",
+                            "facts": facts,
+                            "options": options,
                         }
                     )
-        # Unknown files check
         if self.frozen:
             if self.images_dir.is_dir():
                 for path in sorted(self.images_dir.iterdir()):
-                    if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif"}:
+                    if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES and not path.name.startswith("."):
                         if path.name not in known:
-                            result.append({"type": "unknown_file", "filename": path.name, "location": str(path)})
+                            sha = self._cached_sha(path)
+                            facts = {"location": str(path), "sha256": sha, "bucket": "images"}
+                            result.append(
+                                {
+                                    "id": self._conflict_id("unknown_file", path.name, facts),
+                                    "type": "unknown_file",
+                                    "filename": path.name,
+                                    "sha256": sha,
+                                    "bucket": "images",
+                                    "location": str(path),
+                                    "detail": "图片存在但标签表没有记录",
+                                    "facts": facts,
+                                    "options": ["add_blank_label", "ignore"],
+                                }
+                            )
         else:
             for bucket in BUCKETS:
                 directory = self.root / bucket
                 if not directory.is_dir():
                     continue
                 for path in sorted(directory.iterdir()):
-                    if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif"}:
+                    if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES and not path.name.startswith("."):
                         if path.name not in known:
-                            result.append({"type": "unknown_file", "filename": path.name, "bucket": bucket})
-        result.extend(self.reconcile_actions())
+                            sha = self._cached_sha(path)
+                            facts = {"location": str(path), "sha256": sha, "bucket": bucket}
+                            result.append(
+                                {
+                                    "id": self._conflict_id("unknown_file", path.name, facts),
+                                    "type": "unknown_file",
+                                    "filename": path.name,
+                                    "sha256": sha,
+                                    "bucket": bucket,
+                                    "location": str(path),
+                                    "detail": "图片存在但标签表没有记录",
+                                    "facts": facts,
+                                    "options": ["add_blank_label", "ignore"],
+                                }
+                            )
+        for item in self.reconcile_actions():
+            item.setdefault("options", ["ignore"])
+            result.append(item)
         return result
+
+    @_locked_method
+    def conflicts(self, *, show_ignored: bool = False) -> list[dict[str, Any]]:
+        ignored = self._load_ignored()
+        result: list[dict[str, Any]] = []
+        for conflict in self._detect_conflicts():
+            is_ignored = conflict["id"] in ignored
+            conflict["ignored"] = is_ignored
+            if is_ignored and not show_ignored:
+                continue
+            result.append(conflict)
+        return result
+
+    @_locked_method
+    def resolve_conflict(
+        self,
+        conflict_id: str,
+        resolution: str,
+        *,
+        expected_revision: str | None = None,
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        all_conflicts = self._detect_conflicts()
+        conflict = next((item for item in all_conflicts if item["id"] == conflict_id), None)
+        if conflict is None:
+            raise NotFoundError(f"找不到冲突：{conflict_id}", code="conflict_not_found")
+        options = conflict.get("options", [])
+        if resolution not in options:
+            raise TriageError(
+                f"冲突类型 {conflict['type']} 不支持动作：{resolution}",
+                code="invalid_resolution",
+                details={"options": options},
+            )
+        table = self.load_labels()
+        if expected_revision is not None and expected_revision != table.revision:
+            raise ConflictError("labels.tsv 已被外部修改，请重新载入后再提交", code="external_edit")
+        resolve_batch = uuid.uuid4().hex
+        if dry_run:
+            return {
+                "dry_run": True,
+                "conflict": conflict,
+                "resolution": resolution,
+                "revision": table.revision,
+            }
+        ctype = conflict["type"]
+        before = None
+        before_rows: list[dict[str, str]] | None = None
+        file_moves: list[dict[str, Any]] = []
+        ignore_id = conflict_id if resolution == "ignore" else ""
+        resolves_action_id = conflict.get("action_id", "") if ctype == "orphan_action" else ""
+        if ctype == "orphan_action":
+            entries = self.actions()
+            targets = [a for a in entries if a.get("action_id") == conflict.get("action_id")]
+            if not targets or any(a.get("status") in ("committed", "failed") for a in targets):
+                raise ConflictError("该动作已不在待处理状态", code="stale_conflict")
+            last = targets[-1]
+            state = self._orphan_state(last)
+            if resolution == "mark_failed" and state["move_items"] and not state["all_pre"]:
+                raise ConflictError("文件状态与动作前不一致，不能标为 failed", code="stale_conflict")
+            if resolution == "mark_committed" and (not state["move_items"] or not state["all_post"]):
+                raise ConflictError("文件状态与动作后不一致，不能标为 committed", code="stale_conflict")
+            if resolution == "rollback":
+                if not state["can_rollback"]:
+                    raise ConflictError("文件状态无法安全回滚", code="stale_conflict")
+                for item in state["move_items"]:
+                    src, dst = Path(item["from"]), Path(item["to"])
+                    if dst.is_file() and not src.exists():
+                        file_moves.append(
+                            {
+                                "filename": item.get("filename", dst.name),
+                                "from": str(dst),
+                                "to": str(src),
+                                "sha256": item.get("sha256", ""),
+                            }
+                        )
+        elif ctype == "duplicate_filename":
+            rows = list(table.rows)
+            if resolution == "keep_first":
+                before_rows = [dict(row) for row in rows]
+                first_index = next(i for i, row in enumerate(rows) if row["filename"] == conflict["filename"])
+                extras = [row for i, row in enumerate(rows) if row["filename"] == conflict["filename"] and i != first_index]
+                archive = self.meta_dir / f"duplicate-rows-{resolve_batch}.tsv"
+                self._archive_rows(archive, extras, "duplicate_filename")
+                table.rows = [row for i, row in enumerate(rows) if not (row["filename"] == conflict["filename"] and i != first_index)]
+        elif ctype == "missing_file":
+            if resolution == "remove_label_to_backup":
+                rows = list(table.rows)
+                before_rows = [dict(row) for row in rows]
+                removed = [row for row in rows if row["filename"] == conflict["filename"]]
+                archive = self.meta_dir / "orphan-rows.tsv"
+                self._archive_rows(archive, removed, "missing_file")
+                table.rows = [row for row in rows if row["filename"] != conflict["filename"]]
+        elif ctype == "unknown_file":
+            if resolution == "add_blank_label":
+                rows = list(table.rows)
+                before_rows = [dict(row) for row in rows]
+                image = Path(conflict["location"])
+                if not image.is_file():
+                    raise ConflictError("未知文件已不存在", code="missing_file")
+                row = {column: "" for column in LABEL_COLUMNS}
+                if self.frozen:
+                    location = _location_for(self, conflict["filename"], table.rows)
+                    split = "pool"
+                    source = "unknown-file"
+                else:
+                    location = f"{conflict.get('bucket', 'review')}/{conflict['filename']}"
+                    split = f"work-{self.root.name}"
+                    source = "unknown-file"
+                row.update(
+                    {
+                        "filename": conflict["filename"],
+                        "label": "",
+                        "note": "",
+                        "source": source,
+                        "location": location,
+                        "split": split,
+                        "sieve_verdict": "",
+                        "sha256": conflict.get("sha256") or self._cached_sha(image),
+                    }
+                )
+                table.rows.append(row)
+        elif ctype == "sha_changed":
+            if resolution == "accept_new_sha":
+                before_rows = [dict(row) for row in table.rows]
+                for row in table.rows:
+                    if row["filename"] == conflict["filename"]:
+                        row["sha256"] = conflict["actual"]
+        elif ctype == "label_dir_mismatch":
+            if resolution == "trust_dir":
+                before_rows = [dict(row) for row in table.rows]
+                for row in table.rows:
+                    if row["filename"] == conflict["filename"]:
+                        row["label"] = BUCKET_LABEL.get(conflict["bucket"], "")
+            elif resolution == "trust_label":
+                if self.frozen:
+                    raise ReadOnlyError("冻结目录不能按标签移动文件")
+                image = Path(conflict["location"])
+                if not image.is_file():
+                    raise ConflictError("冲突文件已不存在", code="missing_file")
+                target_bucket = LABEL_BUCKET.get(conflict.get("label", ""), "review")
+                target = self.root / target_bucket / conflict["filename"]
+                if target.exists():
+                    raise ConflictError(f"目标桶已存在同名文件：{target.name}", code="target_exists")
+                sha = self._cached_sha(image)
+                before_rows = [dict(row) for row in table.rows]
+                file_moves.append(
+                    {
+                        "filename": conflict["filename"],
+                        "from": str(image),
+                        "to": str(target),
+                        "sha256": sha,
+                    }
+                )
+                for row in table.rows:
+                    if row["filename"] == conflict["filename"]:
+                        row["location"] = f"{target_bucket}/{conflict['filename']}"
+        if resolution == "ignore":
+            pass
+        before = (
+            {"columns": list(table.columns), "rows": [dict(row) for row in before_rows]}
+            if before_rows is not None
+            else None
+        )
+
+        def perform(_action: dict[str, Any]) -> dict[str, Any]:
+            for move in file_moves:
+                src, dst = Path(move["from"]), Path(move["to"])
+                if not src.is_file():
+                    raise ConflictError(f"源文件已不存在：{src.name}", code="missing_file")
+                if dst.exists():
+                    raise ConflictError(f"目标位置已存在文件：{dst.name}", code="target_exists")
+                if move.get("sha256") and file_sha256(src) != move["sha256"]:
+                    raise ConflictError(f"文件哈希不一致：{src.name}", code="sha_changed")
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dst))
+                self._sha_cache.clear()
+            if resolution == "ignore":
+                self._add_ignored(conflict)
+                revision = table.revision
+            elif before_rows is not None:
+                revision = self.save_labels(table.columns, table.rows, expected_revision=table.revision)
+            else:
+                revision = table.revision
+            return {"revision": revision, "conflict_id": conflict_id, "resolution": resolution}
+
+        return self._run_action(
+            "conflict_resolve",
+            file_moves,
+            perform,
+            extra={
+                "conflict_id": conflict_id,
+                "conflict_type": ctype,
+                "resolution": resolution,
+                "before": before,
+                "ignore_id": ignore_id,
+                "resolves_action_id": resolves_action_id,
+            },
+            batch_id=resolve_batch,
+        )
+
+    def _archive_rows(self, path: Path, rows: list[dict[str, str]], reason: str) -> None:
+        if not rows:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        columns = list(LABEL_COLUMNS) + ["archived_at", "archived_reason"]
+        exists = path.is_file()
+        with path.open("a", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=columns, delimiter="\t", lineterminator="\n")
+            if not exists:
+                writer.writeheader()
+            for row in rows:
+                out = {column: row.get(column, "") for column in LABEL_COLUMNS}
+                out["archived_at"] = _now()
+                out["archived_reason"] = reason
+                writer.writerow(out)
 
     # -------------------------------------------------------------- labels ops
     def label_items(
         self,
         filenames: Iterable[str],
-        label: str,
+        label: str | None,
         note: str | None = None,
         *,
         expected_revision: str | None = None,
+        overwrite_notes: bool = False,
     ) -> dict[str, Any]:
-        normalized = normalize_label(label)
+        normalized = normalize_label(label) if label is not None else None
         names = list(dict.fromkeys(_safe_name(name) for name in filenames))
         if not names:
             raise TriageError("至少需要一个文件名", code="empty_selection")
-        table = self.load_labels()
-        rows_by_name = {row["filename"]: row for row in table.rows}
-        missing = [name for name in names if name not in rows_by_name]
-        if missing:
-            raise NotFoundError(f"标签表中不存在：{', '.join(missing[:5])}", code="unknown_file")
-        action_items = []
-        for name in names:
-            row = rows_by_name[name]
-            action_items.append(
-                {
-                    "filename": name,
-                    "sha256": row.get("sha256", ""),
-                    "old_label": row.get("label", ""),
-                    "new_label": normalized,
-                    "old_note": row.get("note", ""),
-                    "new_note": row.get("note", "") if note is None else note,
-                }
-            )
-        expected = table.revision if expected_revision is None else expected_revision
-
-        def perform(_action: dict[str, Any]) -> dict[str, Any]:
-            current = self.load_labels()
-            if current.revision != table.revision:
+        with self.lock():
+            table = self.load_labels()
+            if expected_revision is not None and expected_revision != table.revision:
                 raise ConflictError("labels.tsv 已被外部修改，请重新载入后再提交", code="external_edit")
-            name_set = set(names)
-            for row in current.rows:
-                if row["filename"] in name_set:
-                    row["label"] = normalized
-                    if note is not None:
-                        row["note"] = note
-            revision = self.save_labels(current.columns, current.rows, expected_revision=expected)
-            return {"revision": revision, "updated": names}
+            rows_by_name = {row["filename"]: row for row in table.rows}
+            missing = [name for name in names if name not in rows_by_name]
+            if missing:
+                raise NotFoundError(f"标签表中不存在：{', '.join(missing[:5])}", code="unknown_file", details={"missing": missing})
+            preflight: list[dict[str, Any]] = []
+            for name in names:
+                row = rows_by_name[name]
+                image = self.find_image(name, row.get("location", ""))
+                if image is None:
+                    preflight.append({"filename": name, "reason": "missing_file"})
+                    continue
+                if row.get("sha256") and self._cached_sha(image) != row["sha256"]:
+                    preflight.append({"filename": name, "reason": "sha_changed"})
+            if preflight:
+                raise ConflictError(
+                    f"预检失败，整批未修改：{len(preflight)} 项有问题",
+                    code="preflight_failed",
+                    details={"items": preflight},
+                )
+            if note is not None and not overwrite_notes:
+                note_conflicts = [
+                    {"filename": name, "reason": "note_differs", "note": rows_by_name[name].get("note", "")}
+                    for name in names
+                    if rows_by_name[name].get("note", "") not in ("", note)
+                ]
+                if note_conflicts:
+                    raise ConflictError(
+                        "所选图片已有不同备注，需要 overwrite_notes=true 才覆盖",
+                        code="note_conflict",
+                        details={"items": note_conflicts},
+                    )
+            action_items = []
+            for name in names:
+                row = rows_by_name[name]
+                action_items.append(
+                    {
+                        "filename": name,
+                        "sha256": row.get("sha256", ""),
+                        "old_label": row.get("label", ""),
+                        "new_label": row.get("label", "") if normalized is None else normalized,
+                        "old_note": row.get("note", ""),
+                        "new_note": row.get("note", "") if note is None else note,
+                    }
+                )
+            expected = table.revision if expected_revision is None else expected_revision
 
-        return self._run_action("label", action_items, perform)
+            def perform(_action: dict[str, Any]) -> dict[str, Any]:
+                current = self.load_labels()
+                if current.revision != table.revision:
+                    raise ConflictError("labels.tsv 已被外部修改，请重新载入后再提交", code="external_edit")
+                name_set = set(names)
+                for row in current.rows:
+                    if row["filename"] in name_set:
+                        if normalized is not None:
+                            row["label"] = normalized
+                        if note is not None:
+                            row["note"] = note
+                revision = self.save_labels(current.columns, current.rows, expected_revision=expected)
+                return {"revision": revision, "updated": names}
+
+            return self._run_action("label", action_items, perform)
 
     # ---------------------------------------------------------------- moving ops
     def _move_plan(
@@ -576,17 +1108,19 @@ class TriageStore:
         rows_by_name: dict[str, dict[str, str]],
     ) -> list[dict[str, Any]]:
         target_dir = self.root / to_bucket
-        target_dir.mkdir(parents=True, exist_ok=True)
         planned: list[dict[str, Any]] = []
         occupied: set[Path] = set()
+        errors: list[dict[str, Any]] = []
         for name in names:
             row = rows_by_name[name]
             source = self.find_image(name, row.get("location", ""))
             if source is None:
-                raise NotFoundError(f"找不到图片：{name}", code="missing_file")
-            sha = file_sha256(source)
+                errors.append({"filename": name, "reason": "missing_file"})
+                continue
+            sha = self._cached_sha(source)
             if row.get("sha256") and row["sha256"] != sha:
-                raise ConflictError(f"文件哈希与标签不一致：{name}", code="sha_changed")
+                errors.append({"filename": name, "reason": "sha_changed", "expected": row["sha256"], "actual": sha})
+                continue
             target = target_dir / name
             if target.exists() or target in occupied:
                 stem, suffix = target.stem, target.suffix
@@ -612,6 +1146,12 @@ class TriageStore:
                     "old_location": row.get("location", ""),
                 }
             )
+        if errors:
+            raise ConflictError(
+                f"预检失败，整批未移动：{len(errors)} 项有问题",
+                code="preflight_failed",
+                details={"items": errors},
+            )
         return planned
 
     def move_items(
@@ -631,86 +1171,190 @@ class TriageStore:
         names = list(dict.fromkeys(_safe_name(name) for name in filenames))
         if not names:
             raise TriageError("至少需要一个文件名", code="empty_selection")
-        table = self.load_labels()
-        if expected_revision is not None and expected_revision != table.revision:
-            raise ConflictError("labels.tsv 已被外部修改，请重新载入后再提交", code="external_edit")
-        rows_by_name = {row["filename"]: row for row in table.rows}
-        missing = [name for name in names if name not in rows_by_name]
-        if missing:
-            raise NotFoundError(f"标签表中不存在：{', '.join(missing[:5])}", code="unknown_file")
-        label_after = BUCKET_LABEL[to_bucket] if label_mode == "label_and_move" else None
-        planned = self._move_plan(names, to_bucket, label_after=label_after, rows_by_name=rows_by_name)
-        action_type = "label_and_move" if label_mode == "label_and_move" else "move"
-
-        def perform(_action: dict[str, Any]) -> dict[str, Any]:
-            for item in planned:
-                src, dst = Path(item["from"]), Path(item["to"])
-                if not src.is_file():
-                    raise ConflictError(f"源文件已不存在：{src.name}", code="missing_file")
-                if dst.exists():
-                    raise ConflictError(f"目标文件已存在：{dst.name}", code="target_exists")
-                if file_sha256(src) != item["sha256"]:
-                    raise ConflictError(f"移动前哈希校验失败：{src.name}", code="sha_changed")
-                shutil.move(str(src), str(dst))
-            current = self.load_labels()
-            if expected_revision is not None and current.revision != expected_revision:
+        with self.lock():
+            table = self.load_labels()
+            if expected_revision is not None and expected_revision != table.revision:
                 raise ConflictError("labels.tsv 已被外部修改，请重新载入后再提交", code="external_edit")
-            if label_mode == "label_and_move":
-                plan_by_name = {item["filename"]: item for item in planned}
-                for row in current.rows:
-                    item = plan_by_name.get(row["filename"])
-                    if item is not None:
-                        row["label"] = label_after or ""
-                        try:
-                            row["location"] = Path(item["to"]).relative_to(self.root).as_posix()
-                        except ValueError:
-                            row["location"] = item["to"]
-            revision = self.save_labels(
-                current.columns,
-                current.rows,
-                expected_revision=current.revision,
-                backup=False,
-            ) if label_mode == "label_and_move" else current.revision
-            return {"revision": revision, "moved": len(planned), "bucket": to_bucket}
+            rows_by_name = {row["filename"]: row for row in table.rows}
+            missing = [name for name in names if name not in rows_by_name]
+            if missing:
+                raise NotFoundError(f"标签表中不存在：{', '.join(missing[:5])}", code="unknown_file", details={"missing": missing})
+            label_after = BUCKET_LABEL[to_bucket] if label_mode == "label_and_move" else None
+            (self.root / to_bucket).mkdir(parents=True, exist_ok=True)
+            planned = self._move_plan(names, to_bucket, label_after=label_after, rows_by_name=rows_by_name)
+            action_type = "label_and_move" if label_mode == "label_and_move" else "move"
 
-        return self._run_action(action_type, planned, perform)
+            def perform(_action: dict[str, Any]) -> dict[str, Any]:
+                for item in planned:
+                    src, dst = Path(item["from"]), Path(item["to"])
+                    if not src.is_file():
+                        raise ConflictError(f"源文件已不存在：{src.name}", code="missing_file")
+                    if dst.exists():
+                        raise ConflictError(f"目标文件已存在：{dst.name}", code="target_exists")
+                    if file_sha256(src) != item["sha256"]:
+                        raise ConflictError(f"移动前哈希校验失败：{src.name}", code="sha_changed")
+                    shutil.move(str(src), str(dst))
+                    self._sha_cache.clear()
+                current = self.load_labels()
+                if expected_revision is not None and current.revision != expected_revision:
+                    raise ConflictError("labels.tsv 已被外部修改，请重新载入后再提交", code="external_edit")
+                if label_mode == "label_and_move":
+                    plan_by_name = {item["filename"]: item for item in planned}
+                    for row in current.rows:
+                        item = plan_by_name.get(row["filename"])
+                        if item is not None:
+                            row["label"] = label_after or ""
+                            try:
+                                row["location"] = Path(item["to"]).relative_to(self.root).as_posix()
+                            except ValueError:
+                                row["location"] = item["to"]
+                revision = self.save_labels(
+                    current.columns,
+                    current.rows,
+                    expected_revision=current.revision,
+                    backup=False,
+                ) if label_mode == "label_and_move" else current.revision
+                return {"revision": revision, "moved": len(planned), "bucket": to_bucket}
+
+            return self._run_action(action_type, planned, perform)
 
     # -------------------------------------------------------------------- undo
     def undo_last(self, action_id: str | None = None) -> dict[str, Any]:
-        actions = self.actions()
-        committed = [
-            a
-            for a in actions
-            if a.get("status") == "committed" and a.get("type") in ("label", "move", "label_and_move")
-        ]
-        if not committed:
-            raise TriageError("没有可以撤销的动作", code="nothing_to_undo")
-        latest = committed[-1]
-        if action_id is not None and action_id != latest.get("action_id"):
-            raise ConflictError("只能撤销最近一次动作", code="not_latest_action")
-        if self.frozen and latest.get("type") in ("move", "label_and_move"):
-            raise ReadOnlyError("冻结目录不能撤销移动动作")
-        items = latest.get("items", [])
-        current = self.load_labels()
-        rows_by_name = {row["filename"]: row for row in current.rows}
-        # Verify current state equals post-action state before reversing.
-        for item in items:
-            name = item["filename"]
-            row = rows_by_name.get(name)
-            if row is None:
-                raise ConflictError(f"撤销目标已不存在：{name}", code="missing_file")
-            if item.get("to"):
-                target = Path(item["to"])
-                if not target.is_file():
-                    raise ConflictError(f"待撤销目标文件不存在：{name}", code="missing_file")
-                if item.get("sha256") and file_sha256(target) != item["sha256"]:
-                    raise ConflictError(f"目标文件已被改动：{name}", code="sha_changed")
-            if latest.get("type") in ("label", "label_and_move"):
-                if row.get("label") != item.get("new_label", ""):
-                    raise ConflictError(f"标签已被外部修改：{name}", code="external_edit")
-        reverse_items = []
-        for item in items:
-            reverse_items.append(
+        with self.lock():
+            actions = self.actions()
+            undoable = self._undoable_actions(actions)
+            if not undoable:
+                raise TriageError("没有可以撤销的动作", code="nothing_to_undo")
+            latest = undoable[-1]
+            if action_id is not None and action_id != latest.get("action_id"):
+                raise ConflictError("只能撤销最近一次动作", code="not_latest_action")
+            action_type = latest.get("type")
+            if self.frozen and action_type in ("move", "label_and_move"):
+                raise ReadOnlyError("冻结目录不能撤销移动动作")
+            items = latest.get("items", [])
+            current = self.load_labels()
+            revision_after = (latest.get("result") or {}).get("revision", "")
+            if action_type in ("label", "label_and_move"):
+                rows_by_name = {row["filename"]: row for row in current.rows}
+                for item in items:
+                    name = item["filename"]
+                    row = rows_by_name.get(name)
+                    if row is None:
+                        raise ConflictError(f"撤销目标已不存在：{name}", code="missing_file")
+                    if row.get("label") != item.get("new_label", "") or row.get("note", "") != item.get("new_note", ""):
+                        raise ConflictError(f"标签或备注已被外部修改：{name}", code="external_edit")
+            if action_type in ("move", "label_and_move"):
+                for item in items:
+                    target = Path(item["to"])
+                    if not target.is_file():
+                        raise ConflictError(f"待撤销目标文件不存在：{item['filename']}", code="missing_file")
+                    if item.get("sha256") and file_sha256(target) != item["sha256"]:
+                        raise ConflictError(f"目标文件已被改动：{item['filename']}", code="sha_changed")
+                    source = Path(item["from"])
+                    if source.exists():
+                        raise ConflictError(f"原位置已存在同名文件：{source.name}", code="target_exists")
+            if action_type == "import":
+                mode = latest.get("mode") or (latest.get("result") or {}).get("mode", "copy")
+                rows_by_name = {row["filename"]: row for row in current.rows}
+                for item in items:
+                    name = item["filename"]
+                    target = Path(item["to"])
+                    row = rows_by_name.get(name)
+                    if not target.is_file() or row is None:
+                        raise ConflictError(f"导入文件或标签已不存在：{name}", code="missing_file")
+                    if item.get("sha256") and file_sha256(target) != item["sha256"]:
+                        raise ConflictError(f"导入文件已被改动：{name}", code="sha_changed")
+                    if row.get("sha256") and row["sha256"] != item["sha256"]:
+                        raise ConflictError(f"标签哈希与导入记录不一致：{name}", code="sha_changed")
+                    if mode == "move":
+                        original = Path(item["from"])
+                        if original.exists():
+                            raise ConflictError(f"原位置已存在同名文件：{original.name}", code="target_exists")
+            if action_type == "conflict_resolve":
+                if latest.get("before") and current.revision != revision_after:
+                    raise ConflictError("labels.tsv 在解决冲突后已被修改，无法撤销", code="external_edit")
+                for move in items:
+                    if not move.get("from") or not move.get("to"):
+                        continue
+                    target = Path(move["to"])
+                    source = Path(move["from"])
+                    if not target.is_file():
+                        raise ConflictError(f"待撤销文件不存在：{move['filename']}", code="missing_file")
+                    if move.get("sha256") and file_sha256(target) != move["sha256"]:
+                        raise ConflictError(f"文件已被改动：{move['filename']}", code="sha_changed")
+                    if source.exists():
+                        raise ConflictError(f"原位置已存在同名文件：{source.name}", code="target_exists")
+
+            def perform(_action: dict[str, Any]) -> dict[str, Any]:
+                if action_type in ("move", "label_and_move"):
+                    for item in items:
+                        target = Path(item["to"])
+                        source = Path(item["from"])
+                        source.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(target), str(source))
+                        self._sha_cache.clear()
+                elif action_type == "import":
+                    mode = latest.get("mode") or (latest.get("result") or {}).get("mode", "copy")
+                    quarantine = self.root / ".triage-undo" / latest["batch_id"]
+                    for item in items:
+                        target = Path(item["to"])
+                        if mode == "copy":
+                            quarantine.mkdir(parents=True, exist_ok=True)
+                            dest = _unique_name(quarantine, item["filename"])
+                        else:
+                            dest = Path(item["from"])
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(target), str(dest))
+                        self._sha_cache.clear()
+                elif action_type == "conflict_resolve":
+                    for move in items:
+                        if not move.get("from") or not move.get("to"):
+                            continue
+                        target = Path(move["to"])
+                        source = Path(move["from"])
+                        source.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(target), str(source))
+                        self._sha_cache.clear()
+                    ignore_id = latest.get("ignore_id")
+                    if ignore_id:
+                        self._remove_ignored(ignore_id)
+                fresh = self.load_labels()
+                if action_type in ("label", "label_and_move"):
+                    by_name = {row["filename"]: row for row in fresh.rows}
+                    for item in items:
+                        row = by_name.get(item["filename"])
+                        if row is None:
+                            continue
+                        row["label"] = item.get("old_label", "")
+                        row["note"] = item.get("old_note", "")
+                        if item.get("old_location"):
+                            row["location"] = item["old_location"]
+                elif action_type == "import":
+                    names = {item["filename"] for item in items}
+                    fresh.rows = [row for row in fresh.rows if row["filename"] not in names]
+                elif action_type == "conflict_resolve":
+                    before = latest.get("before")
+                    if before:
+                        fresh = LabelTable(
+                            columns=list(before.get("columns") or fresh.columns),
+                            rows=list(before.get("rows") or []),
+                            revision=fresh.revision,
+                            encoding=fresh.encoding,
+                        )
+                needs_label_write = action_type in ("label", "label_and_move", "import") or (
+                    action_type == "conflict_resolve" and bool(latest.get("before"))
+                )
+                if needs_label_write:
+                    revision = self.save_labels(fresh.columns, fresh.rows, expected_revision=fresh.revision)
+                else:
+                    revision = fresh.revision
+                result = {"revision": revision, "undone_action": latest.get("action_id"), "undone_type": action_type}
+                if action_type == "import":
+                    result["quarantine"] = str(self.root / ".triage-undo" / latest["batch_id"])
+                    result["quarantined_batch"] = latest["batch_id"]
+                return result
+
+            reverse_items = [
                 {
                     **item,
                     "from": item.get("to", ""),
@@ -720,34 +1364,14 @@ class TriageStore:
                     "old_note": item.get("new_note", ""),
                     "new_note": item.get("old_note", ""),
                 }
+                for item in items
+            ]
+            return self._run_action(
+                "undo",
+                reverse_items,
+                perform,
+                extra={"undone_action": latest.get("action_id"), "undone_type": action_type},
             )
-
-        def perform(_action: dict[str, Any]) -> dict[str, Any]:
-            if latest.get("type") in ("move", "label_and_move"):
-                for item in items:
-                    target = Path(item["to"])
-                    source = Path(item["from"])
-                    if source.exists():
-                        raise ConflictError(f"原位置已存在同名文件：{source.name}", code="target_exists")
-                    source.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(target), str(source))
-            fresh = self.load_labels()
-            if latest.get("type") in ("label", "label_and_move"):
-                for row in fresh.rows:
-                    for item in items:
-                        if row["filename"] == item["filename"]:
-                            row["label"] = item.get("old_label", "")
-                            row["note"] = item.get("old_note", "")
-                            if item.get("old_location"):
-                                row["location"] = item["old_location"]
-            revision = (
-                self.save_labels(fresh.columns, fresh.rows, expected_revision=fresh.revision)
-                if latest.get("type") in ("label", "label_and_move")
-                else fresh.revision
-            )
-            return {"revision": revision, "undone_action": latest.get("action_id")}
-
-        return self._run_action("undo", reverse_items, perform, extra={"undone_action": latest.get("action_id")})
 
     # ------------------------------------------------------------ export/import
     def export_labels_text(self, *, bom: bool = False) -> str:
@@ -761,6 +1385,7 @@ class TriageStore:
         text = output.getvalue()
         return ("\ufeff" + text) if bom else text
 
+    @_locked_method
     def import_labels(self, source: Path | str, *, expected_revision: str | None = None) -> dict[str, Any]:
         incoming_text, encoding = _decode_text(Path(source).read_bytes())
         reader = csv.DictReader(io.StringIO(incoming_text), delimiter="\t")
@@ -1002,6 +1627,7 @@ def _select_candidates(
     return selected
 
 
+@_locked_store
 def collect_candidates(
     store: TriageStore,
     report_path: Path | str,
@@ -1093,6 +1719,7 @@ def _location_for(store: TriageStore, filename: str, existing_rows: list[dict[st
     return (store.images_dir / filename).resolve().as_posix()
 
 
+@_locked_store
 def collect_commit(
     store: TriageStore,
     report_path: Path | str,
@@ -1210,6 +1837,7 @@ def collect_commit(
     }
 
 
+@_locked_store
 def collect_undo(store: TriageStore, batch: str, *, yes: bool = False) -> dict[str, Any]:
     if not store.frozen:
         raise TriageError("collect undo 只能用于 annotation 目录", code="not_annotation")
@@ -1298,6 +1926,11 @@ def import_report_to_triage(
     for bucket in BUCKETS:
         (workdir / bucket).mkdir(parents=True, exist_ok=True)
     store = TriageStore(workdir)
+    with store.lock():
+        return _import_report_to_triage_locked(store, report_path, workdir, planned, mode)
+
+
+def _import_report_to_triage_locked(store, report_path, workdir, planned, mode):
     table = store.load_labels()
     by_name = {row["filename"]: row for row in table.rows}
     actions = []
@@ -1343,5 +1976,585 @@ def import_report_to_triage(
         "import",
         actions,
         lambda _action: {"revision": revision, "mode": mode, "imported": len(actions)},
+        extra={"mode": mode},
     )
     return {"dry_run": False, "imported": len(actions), "revision": revision, "mode": mode, "items": planned}
+
+
+# ------------------------------------------------------- validation versions
+def _parse_splits(splits: Iterable[str] | str | None) -> list[str]:
+    if splits is None:
+        return [FROZEN_BASELINE_SPLIT]
+    if isinstance(splits, str):
+        parts = splits.split(",")
+    else:
+        parts = list(splits)
+    cleaned = [str(part).strip() for part in parts if str(part).strip()]
+    if not cleaned:
+        raise TriageError("至少需要一个 split", code="invalid_splits")
+    return cleaned
+
+
+def export_validation(
+    root: Path | str,
+    name: str,
+    *,
+    labels_path: Path | str | None = None,
+    splits: Iterable[str] | str | None = None,
+    require_binary: bool = False,
+    copy_images: bool = False,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    root = Path(root)
+    if not VERSION_NAME_RE.match(name) or name in (".", ".."):
+        raise TriageError(f"非法版本名：{name!r}", code="invalid_version_name")
+    if not (root / "images").is_dir():
+        raise TriageError(f"不是 annotation 目录：{root}", code="not_annotation")
+    labels = Path(labels_path) if labels_path else root / "labels.tsv"
+    if not labels.is_file():
+        raise NotFoundError(f"找不到 labels.tsv：{labels}")
+    table = TriageStore(root, labels_path=labels).load_labels(labels)
+    split_list = _parse_splits(splits)
+    split_set = set(split_list)
+    selected = [dict(row) for row in table.rows if row.get("split", "") in split_set]
+    if require_binary:
+        selected = [row for row in selected if row.get("label") in ("good", "bad")]
+    if not selected:
+        raise TriageError("筛选后没有可导出的样本", code="empty_version")
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for row in selected:
+        filename = row["filename"]
+        if filename in seen:
+            duplicates.append(filename)
+        seen.add(filename)
+    if duplicates:
+        raise ConflictError(
+            f"存在重复文件名：{', '.join(duplicates[:5])}",
+            code="duplicate_filename",
+            details={"items": duplicates},
+        )
+    issues: list[dict[str, Any]] = []
+    files: dict[str, dict[str, Any]] = {}
+    total_bytes = 0
+    counts = {"good": 0, "bad": 0, "review": 0, "unlabeled": 0}
+    for row in selected:
+        filename = _safe_name(row["filename"])
+        image = root / "images" / filename
+        counts[row.get("label") or "unlabeled"] = counts.get(row.get("label") or "unlabeled", 0) + 1
+        if not image.is_file():
+            issues.append({"filename": filename, "reason": "missing_file"})
+            continue
+        actual = _hash_image_simple(image)
+        if not row.get("sha256"):
+            issues.append({"filename": filename, "reason": "missing_sha256"})
+            continue
+        if actual != row["sha256"]:
+            issues.append({"filename": filename, "reason": "sha_mismatch", "expected": row["sha256"], "actual": actual})
+            continue
+        size = image.stat().st_size
+        total_bytes += size
+        files[filename] = {"sha256": actual, "size": size}
+    if issues:
+        raise ConflictError(
+            f"验证集校验失败：{len(issues)} 个文件有问题",
+            code="validation_failed",
+            details={"items": issues},
+        )
+    versions_dir = root / "versions"
+    version_dir = versions_dir / name
+    if version_dir.exists():
+        raise ConflictError(f"版本已存在：{name}", code="version_exists")
+    if dry_run:
+        return {
+            "dry_run": True,
+            "version": name,
+            "version_dir": str(version_dir),
+            "splits": split_list,
+            "require_binary": require_binary,
+            "copy_images": copy_images,
+            "total": len(selected),
+            "counts": counts,
+            "total_bytes": total_bytes,
+        }
+    store = TriageStore(root, labels_path=labels)
+    with store.lock():
+        if version_dir.exists():
+            raise ConflictError(f"版本已存在：{name}", code="version_exists")
+        versions_dir.mkdir(parents=True, exist_ok=True)
+        if copy_images:
+            free = shutil.disk_usage(root if root.exists() else versions_dir).free
+            needed = int(total_bytes * 1.1) + 1024
+            if free < needed:
+                raise TriageError(f"磁盘空间不足：需要约 {needed} 字节，剩余 {free}", code="disk_full")
+        temp_dir = versions_dir / f".tmp-{name}-{uuid.uuid4().hex[:8]}"
+        temp_dir.mkdir(parents=True)
+        try:
+            if copy_images:
+                (temp_dir / "images").mkdir()
+            out_rows: list[dict[str, str]] = []
+            manifest_files: dict[str, dict[str, Any]] = {}
+            for row in selected:
+                filename = row["filename"]
+                out_row = {column: row.get(column, "") for column in table.columns}
+                if copy_images:
+                    dest = temp_dir / "images" / filename
+                    shutil.copy2(root / "images" / filename, dest)
+                    if _hash_image_simple(dest) != row["sha256"]:
+                        raise ConflictError(f"复制后哈希校验失败：{filename}", code="sha_changed")
+                    out_row["location"] = f"images/{filename}"
+                    rel = f"images/{filename}"
+                else:
+                    rel = Path(os.path.relpath(root / "images" / filename, temp_dir)).as_posix()
+                out_rows.append(out_row)
+                manifest_files[filename] = {
+                    "path": rel,
+                    "sha256": row["sha256"],
+                    "size": (root / "images" / filename).stat().st_size,
+                }
+            columns = list(table.columns)
+            for standard in LABEL_COLUMNS:
+                if standard not in columns:
+                    columns.append(standard)
+            labels_bytes = store._serialize_labels(columns, out_rows)
+            (temp_dir / "labels.tsv").write_bytes(labels_bytes)
+            labels_sha = hashlib.sha256(labels_bytes).hexdigest()
+            created_at = _now()
+            from . import __version__ as tool_version
+
+            manifest = {
+                "schema_version": 1,
+                "version": name,
+                "created_at": created_at,
+                "tool_version": tool_version,
+                "source_labels": str(labels.resolve()),
+                "source_labels_revision": table.revision,
+                "source_labels_sha256": _revision(labels),
+                "splits": split_list,
+                "require_binary": require_binary,
+                "copy_images": copy_images,
+                "total": len(out_rows),
+                "counts": counts,
+                "labels_sha256": labels_sha,
+                "files": manifest_files,
+            }
+            (temp_dir / "manifest.json").write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+            readme = [
+                f"# 验证集版本 {name}",
+                "",
+                f"- 生成时间：{created_at}",
+                f"- 纳入 split：{', '.join(split_list)}",
+                f"- 仅二分类（good/bad）：{'是' if require_binary else '否'}",
+                f"- 复制图片：{'是' if copy_images else '否（引用 annotation/images）'}",
+                f"- 样本数：{len(out_rows)}（good {counts.get('good', 0)}，bad {counts.get('bad', 0)}，review {counts.get('review', 0)}，未标注 {counts.get('unlabeled', 0)}）",
+                f"- 源 labels revision：{table.revision}",
+                f"- labels sha256：{labels_sha}",
+                "",
+            ]
+            (temp_dir / "README.md").write_text("\n".join(readme), encoding="utf-8")
+            temp_dir.rename(version_dir)
+            index_path = versions_dir / "index.tsv"
+            index_columns = [
+                "version",
+                "created_at",
+                "splits",
+                "total",
+                "good",
+                "bad",
+                "review",
+                "copy_images",
+                "labels_sha256",
+            ]
+            index_row = {
+                "version": name,
+                "created_at": created_at,
+                "splits": ",".join(split_list),
+                "total": str(len(out_rows)),
+                "good": str(counts.get("good", 0)),
+                "bad": str(counts.get("bad", 0)),
+                "review": str(counts.get("review", 0)),
+                "copy_images": "true" if copy_images else "false",
+                "labels_sha256": labels_sha,
+            }
+            existing_index: list[dict[str, str]] = []
+            if index_path.is_file():
+                reader = csv.DictReader(io.StringIO(index_path.read_text(encoding="utf-8")), delimiter="\t")
+                existing_index = [dict(row) for row in reader if row.get("version") != name]
+            output = io.StringIO()
+            writer = csv.DictWriter(output, fieldnames=index_columns, delimiter="\t", lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(existing_index)
+            writer.writerow(index_row)
+            _atomic_write(index_path, output.getvalue().encode("utf-8"))
+        except Exception:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
+    return {
+        "dry_run": False,
+        "version": name,
+        "version_dir": str(version_dir),
+        "manifest": str(version_dir / "manifest.json"),
+        "labels": str(version_dir / "labels.tsv"),
+        "total": len(selected),
+        "counts": counts,
+        "total_bytes": total_bytes,
+        "labels_sha256": labels_sha,
+        "splits": split_list,
+        "require_binary": require_binary,
+        "copy_images": copy_images,
+    }
+
+
+def verify_validation_version(version_dir: Path | str) -> dict[str, Any]:
+    version_dir = Path(version_dir)
+    manifest_path = version_dir / "manifest.json"
+    if not manifest_path.is_file():
+        raise NotFoundError(f"版本缺少 manifest.json：{version_dir}", code="missing_manifest")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise TriageError(f"manifest.json 无法解析：{exc}", code="invalid_manifest") from exc
+    labels_path = version_dir / "labels.tsv"
+    if not labels_path.is_file():
+        raise NotFoundError(f"版本缺少 labels.tsv：{version_dir}", code="missing_labels")
+    labels_bytes = labels_path.read_bytes()
+    labels_sha = hashlib.sha256(labels_bytes).hexdigest()
+    if manifest.get("labels_sha256") != labels_sha:
+        raise ConflictError("labels.tsv 与 manifest 哈希不一致", code="labels_mismatch")
+    issues: list[dict[str, Any]] = []
+    for filename, info in (manifest.get("files") or {}).items():
+        rel = info.get("path", "")
+        path = (version_dir / rel).resolve()
+        if not path.is_file():
+            issues.append({"filename": filename, "reason": "missing_file", "path": rel})
+            continue
+        actual = _hash_image_simple(path)
+        if actual != info.get("sha256"):
+            issues.append({"filename": filename, "reason": "sha_mismatch", "expected": info.get("sha256"), "actual": actual})
+    if issues:
+        raise ConflictError(
+            f"版本文件校验失败：{len(issues)} 项", code="validation_failed", details={"items": issues}
+        )
+    return {"ok": True, "version": manifest.get("version"), "total": manifest.get("total"), "manifest": manifest}
+
+
+# ------------------------------------------------------------ old bucket import
+def _image_decodes(path: Path) -> bool:
+    try:
+        with Image.open(path) as image:
+            image.verify()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _read_mapping(bucket_dir: Path) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    path = bucket_dir / "mapping.tsv"
+    warnings: list[str] = []
+    merged: dict[str, dict[str, Any]] = {}
+    if not path.is_file():
+        return merged, ["缺少 mapping.tsv，按桶名推断 verdict"]
+    try:
+        text, _encoding = _decode_text(path.read_bytes())
+    except TriageError as exc:
+        return merged, [f"mapping.tsv 无法解码：{exc}"]
+    reader = csv.DictReader(io.StringIO(text), delimiter="\t")
+    for raw in reader:
+        target = (raw.get("target") or raw.get("source") or "").strip()
+        filename = Path(target.replace("\\", "/")).name
+        if not filename:
+            continue
+        entry = merged.setdefault(
+            filename,
+            {"verdict": "", "dimensions": set(), "codes": set(), "reasons": [], "mapping_rows": 0},
+        )
+        entry["mapping_rows"] += 1
+        verdict = (raw.get("verdict") or "").strip()
+        if verdict in BUCKETS and not entry["verdict"]:
+            entry["verdict"] = verdict
+        for key, field in (("dimensions", "dimensions"), ("codes", "codes")):
+            for value in (raw.get(field) or "").split(","):
+                value = value.strip()
+                if value:
+                    entry[key].add(value)
+        for value in (raw.get("reasons") or "").split(" | "):
+            value = value.strip()
+            if value and value not in entry["reasons"]:
+                entry["reasons"].append(value)
+    normalized: dict[str, dict[str, Any]] = {}
+    for filename, entry in merged.items():
+        normalized[filename] = {
+            "verdict": entry["verdict"],
+            "dimensions": sorted(entry["dimensions"]),
+            "codes": sorted(entry["codes"]),
+            "reasons": entry["reasons"],
+            "mapping_rows": entry["mapping_rows"],
+        }
+    return normalized, warnings
+
+
+def import_source_buckets(
+    source: Path | str,
+    workdir: Path | str,
+    *,
+    mode: str = "copy",
+    dry_run: bool = True,
+    latest: bool = False,
+) -> dict[str, Any]:
+    if mode not in ("copy", "move"):
+        raise TriageError(f"未知导入模式：{mode}", code="invalid_mode")
+    source = Path(source)
+    workdir = Path(workdir)
+    if not source.is_dir():
+        raise NotFoundError(f"源目录不存在：{source}", code="source_not_found")
+    if is_annotation_root(workdir):
+        raise ReadOnlyError("不能向冻结的 annotation/ 目录导入三桶；请用普通 triage 工作区")
+    candidates_roots: list[Path] = []
+    if any((source / bucket).is_dir() for bucket in BUCKETS) or (source / "mapping.tsv").is_file():
+        candidates_roots = [source]
+    else:
+        children = [
+            child
+            for child in sorted(source.iterdir())
+            if child.is_dir() and any((child / bucket).is_dir() for bucket in BUCKETS)
+        ]
+        if children:
+            candidates_roots = [children[-1]] if latest else children
+        elif source.name.startswith("待筛选"):
+            candidates_roots = [source]
+    if not candidates_roots:
+        raise NotFoundError(f"没有找到旧桶目录（review / reject）：{source}", code="no_source_buckets")
+    warnings_all: list[str] = []
+    mapping_source_by_bucket: dict[str, str] = {}
+    planned: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    known_names: set[str] = set()
+    known_shas: set[str] = set()
+    if workdir.is_dir():
+        for bucket in BUCKETS:
+            directory = workdir / bucket
+            if directory.is_dir():
+                for path in directory.iterdir():
+                    if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES:
+                        known_names.add(path.name)
+                        try:
+                            known_shas.add(file_sha256(path))
+                        except OSError:
+                            pass
+        if (workdir / "labels.tsv").is_file():
+            for row in TriageStore(workdir).load_labels().rows:
+                known_names.add(row["filename"])
+                if row.get("sha256"):
+                    known_shas.add(row["sha256"])
+    planned_names: set[str] = set()
+    for bucket_dir in candidates_roots:
+        mapping, warnings = _read_mapping(bucket_dir)
+        warnings_all.extend(f"{bucket_dir.name}: {warning}" for warning in warnings)
+        mapping_source_by_bucket[str(bucket_dir)] = str(bucket_dir / "mapping.tsv") if (bucket_dir / "mapping.tsv").is_file() else "inferred"
+        for bucket in ("reject", "review"):
+            directory = bucket_dir / bucket
+            if not directory.is_dir():
+                continue
+            for path in sorted(directory.iterdir()):
+                if not path.is_file():
+                    continue
+                name = path.name
+                if "Zone.Identifier" in name or name.startswith("."):
+                    skipped.append({"source": str(path), "filename": name, "reason": "ignored_file"})
+                    continue
+                if path.suffix.lower() not in IMAGE_SUFFIXES:
+                    continue
+                if not _image_decodes(path):
+                    skipped.append({"source": str(path), "filename": name, "reason": "corrupt"})
+                    continue
+                sha = file_sha256(path)
+                if sha in known_shas:
+                    skipped.append({"source": str(path), "filename": name, "reason": "duplicate_sha"})
+                    continue
+                info = mapping.get(name)
+                original_verdict = (info or {}).get("verdict") or bucket
+                if original_verdict not in BUCKETS:
+                    original_verdict = bucket
+                target_name = name
+                if target_name in known_names or target_name in planned_names:
+                    target_name = f"{path.stem}-{sha[:8]}{path.suffix}"
+                counter = 1
+                while target_name in known_names or target_name in planned_names:
+                    target_name = f"{Path(target_name).stem}-{counter}{Path(target_name).suffix}"
+                    counter += 1
+                target = workdir / bucket / target_name
+                planned.append(
+                    {
+                        "filename": target_name,
+                        "original": name,
+                        "sha256": sha,
+                        "source": str(path),
+                        "to": str(target),
+                        "bucket": bucket,
+                        "verdict": original_verdict,
+                        "dimensions": (info or {}).get("dimensions", []),
+                        "codes": (info or {}).get("codes", []),
+                        "reasons": (info or {}).get("reasons", []),
+                        "mapping_source": mapping_source_by_bucket[str(bucket_dir)],
+                        "mapping_matched": info is not None,
+                    }
+                )
+                planned_names.add(target_name)
+                known_shas.add(sha)
+                if info is None:
+                    warnings_all.append(f"{name}: mapping 无记录，按桶 {bucket} 推断 verdict")
+    if dry_run:
+        return {
+            "dry_run": True,
+            "mode": mode,
+            "source_buckets": [str(path) for path in candidates_roots],
+            "planned": planned,
+            "skipped": skipped,
+            "warnings": warnings_all,
+            "total_planned": len(planned),
+        }
+    workdir.mkdir(parents=True, exist_ok=True)
+    for bucket in BUCKETS:
+        (workdir / bucket).mkdir(parents=True, exist_ok=True)
+    store = TriageStore(workdir)
+    with store.lock():
+        table = store.load_labels()
+        existing_names = {row["filename"] for row in table.rows}
+        existing_sha = {row.get("sha256") for row in table.rows if row.get("sha256")}
+        batch = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
+        succeeded: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        new_rows: list[dict[str, str]] = []
+        copied_paths: list[Path] = []
+        try:
+            for item in planned:
+                src = Path(item["source"])
+                dst = Path(item["to"])
+                if item["sha256"] in existing_sha:
+                    skipped.append({"source": str(src), "filename": item["original"], "reason": "duplicate_sha"})
+                    continue
+                if dst.exists() or item["filename"] in existing_names:
+                    failed.append({**item, "reason": "target_exists"})
+                    continue
+                try:
+                    if not src.is_file() or file_sha256(src) != item["sha256"]:
+                        raise ConflictError(f"源文件哈希变化：{src.name}", code="sha_changed")
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    if mode == "move":
+                        shutil.move(str(src), str(dst))
+                    else:
+                        shutil.copy2(src, dst)
+                        copied_paths.append(dst)
+                    if file_sha256(dst) != item["sha256"]:
+                        raise ConflictError(f"导入后哈希校验失败：{dst.name}", code="sha_changed")
+                except Exception as exc:  # noqa: BLE001
+                    failed.append({**item, "reason": str(exc)})
+                    continue
+                source_tag = f"absorb-{item['bucket']}"
+                row = {column: "" for column in LABEL_COLUMNS}
+                row.update(
+                    {
+                        "filename": item["filename"],
+                        "label": "",
+                        "note": "",
+                        "source": source_tag,
+                        "location": f"{item['bucket']}/{item['filename']}",
+                        "split": f"work-{workdir.name}",
+                        "sieve_verdict": item["verdict"],
+                        "sha256": item["sha256"],
+                    }
+                )
+                new_rows.append(row)
+                existing_names.add(item["filename"])
+                existing_sha.add(item["sha256"])
+                succeeded.append(
+                    {
+                        "filename": item["filename"],
+                        "original": item["original"],
+                        "sha256": item["sha256"],
+                        "source": str(src),
+                        "to": str(dst),
+                        "bucket": item["bucket"],
+                        "verdict": item["verdict"],
+                        "dimensions": item["dimensions"],
+                        "codes": item["codes"],
+                        "reasons": item["reasons"],
+                        "mapping_source": item["mapping_source"],
+                    }
+                )
+            revision = (
+                store.save_labels(table.columns, table.rows + new_rows, expected_revision=table.revision)
+                if new_rows
+                else table.revision
+            )
+        except Exception:
+            quarantine = workdir / ".triage-undo" / batch
+            for path in copied_paths:
+                if path.exists():
+                    quarantine.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(path), str(_unique_name(quarantine, path.name)))
+            raise
+        action_items = [
+            {
+                "filename": item["filename"],
+                "sha256": item["sha256"],
+                "from": item["source"],
+                "to": item["to"],
+                "bucket": item["bucket"],
+                "old_label": "",
+                "new_label": "",
+            }
+            for item in succeeded
+        ]
+        action_id = ""
+        if succeeded:
+            committed = store._run_action(
+                "import",
+                action_items,
+                lambda _action: {
+                    "revision": revision,
+                    "mode": mode,
+                    "imported": len(succeeded),
+                    "failed": len(failed),
+                    "batch": batch,
+                },
+                extra={"mode": mode, "source_buckets": [str(path) for path in candidates_roots]},
+            )
+            action_id = committed["action_id"]
+            effective_batch = committed["batch_id"]
+        else:
+            effective_batch = batch
+        if failed:
+            store.append_action(
+                store._make_action(
+                    "import",
+                    [{**item, "from": item["source"], "to": item["to"]} for item in failed],
+                    batch_id=effective_batch,
+                    status="failed",
+                    extra={"mode": mode, "error": "partial_import_failed", "source_buckets": [str(path) for path in candidates_roots]},
+                )
+            )
+        log_entries = []
+        for item in succeeded:
+            log_entries.append({"batch": effective_batch, "action_id": action_id, "status": "imported", **item})
+        for item in failed:
+            log_entries.append({"batch": effective_batch, "action_id": action_id, "status": "failed", "reason": item.get("reason", ""), **{k: v for k, v in item.items() if k != "reason"}})
+        if log_entries:
+            log_path = workdir / "import-log.jsonl"
+            for entry in log_entries:
+                _append_jsonl(log_path, {"schema_version": SCHEMA_VERSION, "ts": _now(), **entry})
+    return {
+        "dry_run": False,
+        "mode": mode,
+        "batch": effective_batch,
+        "action_id": action_id,
+        "revision": revision,
+        "imported": len(succeeded),
+        "failed": failed,
+        "skipped": skipped,
+        "warnings": warnings_all,
+        "source_buckets": [str(path) for path in candidates_roots],
+        "items": succeeded,
+    }

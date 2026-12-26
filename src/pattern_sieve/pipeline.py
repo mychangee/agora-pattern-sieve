@@ -8,12 +8,19 @@ from .model import DimensionResult, ImageRecord, aggregate_verdict
 from .scanner import build_prompt_meta, load_image, read_metadata, scan_images
 
 
+class PipelineCancelled(RuntimeError):
+    pass
+
+
 def run_pipeline(
     root: Path,
     config: dict[str, dict[str, Any]],
     progress: Callable[[int, int, str], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> list[ImageRecord]:
     root = Path(root)
+    if should_cancel and should_cancel():
+        raise PipelineCancelled("扫描已取消")
     paths = scan_images(root)
     dims = discover_dimensions()
     enabled = {
@@ -45,6 +52,8 @@ def run_pipeline(
     if progress:
         progress(0, total, "")
     for index, path in enumerate(paths):
+        if should_cancel and should_cancel():
+            raise PipelineCancelled("扫描已取消")
         raw = read_metadata(path, log_cache)
         meta = build_prompt_meta(raw)
         record = ImageRecord(
