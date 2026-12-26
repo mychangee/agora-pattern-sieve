@@ -197,7 +197,7 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 
 ### 操作台产出的标注文件
 
-`sieve triage` 操作台（方案中，尚未实现）按上面的 schema 导出 `labels.tsv`，用户也可以用 Excel / LibreOffice 直接编辑同一文件。操作台只写标注、写标注并移动文件、只移动文件三种模式都保持 `labels.tsv` 与 `actions.jsonl` 分离，因此操作台产出的文件可以直接被 T10 / T11 分析读取；表格编辑后也可用 `import-labels` 或重新载入同步回操作台。
+`sieve triage` 操作台（规划为 T12，尚未实现）按上面的 schema 导出 `labels.tsv`，用户也可以用 Excel / LibreOffice 直接编辑同一文件。操作台只写标注、写标注并移动文件、只移动文件三种模式都保持 `labels.tsv` 与 `actions.jsonl` 分离，因此操作台产出的文件可以直接被 T10 / T11 分析读取；表格编辑后也可用 `import-labels` 或重新载入同步回操作台。
 
 ### 这些标注用来做什么
 
@@ -223,4 +223,5 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fet
 
 - 实施计划与调研证据：`.omo/plans/pattern-sieve.md`、`.omo/evidence/`
 - 标注目录与说明：`annotation/README.md`、`annotation/labels.tsv`、`annotation/docs/`
+- 工作台与候选采集（T12，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T12 章节
 - 二期模型清单与待补验证样本：`.omo/evidence/pending-inputs.md`

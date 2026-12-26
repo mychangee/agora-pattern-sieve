@@ -8,9 +8,9 @@
 
 **What it will NOT do:** 不删除、不改写任何原图；不调用远程 SD 服务；首版不引入 torch / CLIP / OCR 模型；不做母题语义识别（向日葵、云朵等）；不改动 `image-creator` 或 `pic_purge`。本项目没有 git remote 与 PR 平台，交付单元用 todo 编号 T1 到 T9 代替 PR 编号。
 
-**Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次）
+**Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1 天）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4 与 T10 已完成并验证，90 个 pytest 通过（82 默认 + 8 ml）；T11（提示词闭环优化）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4 与 T10 已完成并验证，90 个 pytest 通过（82 默认 + 8 ml）；T11（提示词闭环优化）、T12（标注与审阅工作台）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -298,6 +298,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 | T9 | T8 | F1 到 F4 | — |
 | T10 | T9、F1 到 F4 | — | — |
 | T11 | T9 | — | T10 |
+| T12 | T9（可选读取 T10 measures） | — | T11 |
 
 ### 共享写入与隔离
 - T3 到 T7 各自只写 `dimensions/<name>.py` 与 `tests/test_<name>.py`；不碰 `config.py`、`report.py`、`model.py`、`dimensions/__init__.py`。
@@ -381,6 +382,12 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   Acceptance criteria: `python3 -m pytest` 新增分析 / 变体 / 对比测试全过且默认不联网；对现有 161 张验证集生成 `prompt-report.{md,tsv,json}`，含 good / bad 率、Wilson CI、source 分层、来源混杂 / 样本不足标记、flag 与标签冲突汇总；在 150 张二分类 + 11 张 pending 上口径正确；`prompt-variants` 生成文件符合 `正向 || 反向` 格式且包含针对高 bad 原因（密集 / 配色 / 杂乱）的变体；`compare` 对两份 report 给出 verdict、标签 good 率与 flag 比率变化；代码中无远程调用。
   QA scenarios: GB18030 + CRLF 标签、只有 good / 只有 bad / 空标注、含 U+2011 提示词、`reviwe` 拼写、`review` 待定排除；短语只出现在单一 source 时标来源混杂；样本量 < 5 标样本不足；`density_mismatch` 高但与 good 标签冲突时报告提示；基线 vs 模拟变体报告对比正确；变体文件含 `||` 回退规则；同样输入重复生成内容一致。
   Commit: Y | feat(prompts): add prompt analysis, variant generation and batch comparison
+- [ ] 12. （T12，待开始）标注与审阅工作台：`sieve collect` + `sieve triage`（本地 Web UI + CLI 共用后端）
+  What to do / Must NOT do: 实现 `collect` 与 `triage` 共用 service 层。`annotation/` 是唯一冻结标注目录：已有 161 张基准图片不可移动、改名、删除、覆盖；只允许写 `annotation/labels.tsv`（写前备份、临时文件+原子替换+文件锁）和通过 append-only `sieve collect` 追加新候选；`sieve triage` 打开 annotation 时仅开放“仅标注 + collect”，不开放移动。普通工作区 `triage/{keep,review,reject}/` 可移动，`actions.jsonl` 记录移动、batch_id、sha256 与 undo；批量移动为一个事务，撤销前校验 sha，外部改动只提示不强搬。`labels.tsv` 增加 `split` 列：现有 161 行 `baseline-161`，collect 新行 `pool`；列保持 `filename,label,note,source,location,split,sieve_verdict`；`label` 为 good / bad / review / 空，review 待定不参与二分类；支持 UTF-8 / UTF-8 BOM / GB18030 / CRLF、`reviwe` 归一化、忽略 Zone.Identifier；外部表格编辑用 mtime / hash 检测，写前提示重载，不覆盖；启动时对账标签/目录/缺失/hash 冲突，不自动解决。`sieve collect --report report.json --to annotation/ --count N --strategy boundary|stratified|random --seed S [--dry-run|--yes]`：默认 dry-run 预览，`--yes` 才复制；按 SHA-256 跳过已在 annotation/images 的图片；dHash 近重复簇每簇最多取 1 到 2 张；至少保留少量 keep 与 reject 样本；避免全同尺寸/提示词模板；复制用临时文件+原子重命名，重名加序号不覆盖；追加 labels.tsv 空白行（split=pool, source=pool-<batch>, location=pattern-sieve/annotation/images/<filename>, sieve_verdict 保留）；把选中子集 report 写到 `annotation/reports/pool-<batch>.json`；追加 `annotation/collect-log.jsonl`（来源、sha256、batch、理由）；`collect --undo --batch <id> --yes` 只撤销该批次新增行和文件（先备份、显式确认）。`sieve triage serve` 绑定 127.0.0.1，随机端口/一次性 token URL，Origin 与路径白名单校验，无目录穿越，无 CDN/外网，本地静态资源；缩略图走按需 `/api/thumb/<id>`（160px JPEG 缓存 `.triage-cache/thumbs`、懒加载，不内嵌 base64，支持千张以上）；卡片显示缩略图、label/split/source、verdict、flags/evidence、美学分、CLIP 相似度、OCR 片段、prompt 字段和备注输入；筛选预设（当前目录、未标注、pool/baseline、各 flag、aesthetic_too_low/aesthetic_low、ocr_text_detected、有备注），搜索 filename/seed/提示词，排序；快捷键 G=good/keep、B=bad/reject、U=review、Z=undo、方向键切换、保存后自动跳到下一张未标注；常用原因一键追加到 note 且保留自由输入；提供“仅标注 / 标注并移动 / 仅移动”模式（annotation 仅允许仅标注+collect）。CLI 提供 `sieve triage serve/import/move/label/export-labels/import-labels/undo`，与 UI 共用同一 service 与状态文件；支持从报告或现有 `待筛选_<ts>` 桶导入（`--move` / `--copy`，冻结/默认 copy）；导出 `filename,label,note,source,location,split,sieve_verdict` TSV（默认 UTF-8，可选 BOM），可直接给 T10/T11 使用；UI 内可触发 scan 并复用进度。Must NOT 自动调用远程 SD 服务；Must NOT 删除文件或覆盖已有图片；Must NOT 在 annotation 移动已有基准图；Must NOT 自动解决冲突或覆盖外部表格修改；Must NOT 自动改用户词表；Must NOT 引入外部 CDN 或云端多用户鉴权；Must NOT 把真实语料/标注写进单元测试；Must NOT 使用浏览器/CDN 外网做默认测试。详细设计见 T12 一节。
+  Parallelization: T12 可在 T9 之后与 T10/T11 并行 | Blocked by: T9 | Blocks: —
+  Acceptance criteria: 默认 `python3 -m pytest` 全绿、不联网、不依赖浏览器；新增 store / collect / triage API 测试覆盖移动、整批 undo、hash drift、外部改表冲突、崩溃恢复、GB18030 与 `reviwe`、重名、缺失文件、只读拒绝、collect 去重/策略/undo、无删除调用；`sieve collect --dry-run` 不产生文件，`--yes` 只复制选中图并追加 split=pool 空白行/日志/report 子集，基线 161 字节与标签不变，重复 sha 不复制；`sieve triage serve` 本地 127.0.0.1 接口响应正常，缩略图按需返回，API 对 annotation 移动返回拒绝且文件 sha 不变；普通 triage 工作区移动/整批 undo/外部改动检测通过；CLI 与 UI 写同一份 labels.tsv/actions.jsonl/collect-log.jsonl；导出 TSV 可直接被 `sieve prompt-report` / T10 评估读取；README 与 `annotation/README.md` 更新，代码中无 unlink/rmtree/os.remove 或外部网络调用。
+  QA scenarios: 只读验证集移动 API/CLI → 拒绝且 hash 不变；只改标签 → 备份+原子写成功；外部 Excel 在页面打开时改 labels.tsv → 页面提示重载且不覆盖；两批 collect 重名/重复 sha → 不覆盖不复制重复；boundary/stratified/random 预选结果可复现（固定 seed）；`collect --undo` 只清理指定 batch；批量移动 10 张显示确认并整批撤销；扫描任务在 UI 中显示进度；千张缩略图懒加载；CLI 与 UI 交替操作状态一致。
+  Commit: Y | feat(triage): add collect, local review workbench and annotation-safe label editing
 
 ## 阈值校准与人工复核门
 
@@ -422,6 +429,36 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - 依赖与边界：依赖 T9（报告格式）；可读取 T10 的 measures 但不阻塞 T10；不新增 GPU / 模型依赖；不修改 `image-creator`；不自动生成图片或调用远程服务。
 - 保留想法：未来可加 `--run-generation` 或独立调度器自动调用远程 SD 服务并循环，当前不实现、不承诺。
 
+## T12：标注与审阅工作台（已登记，待开始）
+
+- 定位：本地工作台 `sieve triage` 把“看缩略图、标 good/bad/review、写备注、分拣 keep/review/reject、从扫描结果采集候选图进 `annotation/`”集中在一个本地 Web UI + CLI 后端；UI 与 CLI 共用同一 service 层和同一套状态文件，不出现两套状态。
+- 目录与只读边界：
+  - `annotation/` 是唯一冻结的标注 / 验证集目录。已有 161 张图片位于 `annotation/images/`，不允许移动、改名、删除或覆盖；只允许修改 `annotation/labels.tsv`（写前备份）和通过 append-only `sieve collect` 追加新候选；`sieve triage` 打开 annotation 时仅开放“仅标注 + collect”。
+  - 普通工作区 `triage/{keep,review,reject}/` 可以自由移动；`actions.jsonl` 记录移动、batch_id、sha256 与 undo，与 annotation 解耦。要处理冻结验证集图片，先复制到工作区；更换基准生成新版本目录与标签，不原地修改 161 行基准。
+  - 目前 `annotation/` 的目录、README、`labels.tsv`、`source-labels/`、`reports/`、`docs/` 已就位；T12 会为 `labels.tsv` 增加 `split` 列（现有 161 行 `baseline-161`，collect 新行 `pool`），并保持 `source` 区分批次。
+- 数据模型与一致性：
+  - `annotation/labels.tsv` 是标注的权威来源，列 `filename,label,note,source,location,split,sieve_verdict`；`label` 为 good / bad / review / 空，`review` 待定不参与二分类；`actions.jsonl` 记录移动，目录是位置权威，`collect-log.jsonl` 记录采集，`sha256` 是文件身份。
+  - 启动时对账：标签与目录不一致、缺失文件、未标注新增文件、sha256 变化列成冲突，不自动解决；外部表格编辑用 mtime / hash 检测，写前提示重载，不覆盖；写标签与日志用临时文件 + 原子重命名 + 文件锁，保留备份。
+  - 三种模式：仅标注、标注并移动、仅移动；annotation 只允许仅标注 + collect，普通 triage 允许移动。批量移动记录为一个 `batch_id` 事务，可整批 undo；撤销前校验 sha256，文件被外部改动只提示不强行搬。
+- `sieve collect`（CLI 与 UI 都可用）：
+  - 输入 `report.json` 或扫描目录；策略 `boundary`（review、美学/相似度靠近阈值、flag 冲突）、`stratified`（verdict / flag / 尺寸 / 母题分层）、`random`；`--count`、`--seed`、`--dry-run`（默认预览）与 `--yes`；UI 内触发扫描时复用现有 scan 后端并显示进度。
+  - 过滤：按 SHA-256 跳过已在 `annotation/images/` 的图片；跳过损坏图；dHash 近重复簇每簇最多取 1 到 2 张；避免全同尺寸或提示词模板；保留少量 keep / reject 样本，避免只采 review 造成正负偏差；策略与过滤结果可复现。
+  - 复制与记录：临时文件 + 原子重命名到 `annotation/images/`，重名加序号不覆盖；向 `annotation/labels.tsv` 追加空白行（`split=pool`、`source=pool-<batch>`、`location=pattern-sieve/annotation/images/<filename>`、`sieve_verdict` 保留）；把选中图片的 report 子集写到 `annotation/reports/pool-<batch>.json`；追加 `annotation/collect-log.jsonl`（来源、sha256、批次、理由）；`collect --undo --batch <id> --yes` 可只撤销该批次（先备份、显式确认）。
+  - 选择偏差提示：`boundary` 是主动学习难例池，不代表随机准确率；T10 / T11 默认仍用 `baseline-161` 统计，想看 pool 结果用显式 `--include-pool` 或升级新版本验证集。
+- `sieve triage` 本地 Web UI（127.0.0.1）：
+  - 绑定 `127.0.0.1`，随机端口或一次性 token URL，Origin 与路径白名单校验，无目录穿越；只用本地静态资源，无 CDN、无外网；不自动上传。
+  - 缩略图按需 `GET /api/thumb/<id>`，160px JPEG 缓存 `.triage-cache/thumbs/`，浏览器懒加载，不内嵌 base64，支持千张以上；`GET /api/items` 返回元数据。
+  - 卡片显示缩略图、当前 label/split/source、原始 verdict、flags/evidence、美学分、CLIP 相似度、OCR 文本片段、prompt 字段与备注输入；筛选预设包括当前目录、未标注、pool / baseline、各 flag、`aesthetic_too_low`、`aesthetic_low`、`ocr_text_detected`、有备注；支持搜索 filename / seed / 提示词片段与排序。
+  - 快捷键 `G=good/keep`、`B=bad/reject`、`U=review`、`Z=undo`、方向键切换；标注保存后自动跳到下一张未标注；常用原因（密集 / 配色 / 脏污 / 非印刷）可一键追加 `note` 并保留自由输入。
+  - 批量选择与整批确认；撤销校验 sha256；标签与目录冲突显示在“冲突”视图，不自动解决；只读验证集只显示标签与 collect 入口，移动按钮禁用且后端拒绝。
+  - CLI 镜像：`sieve triage serve / import / move / label / export-labels / import-labels / undo`；与 UI 共用 service 与状态文件；支持从 report.json 或现有 `待筛选_<ts>` 桶导入（`--move` / `--copy`，冻结和默认用 copy）；导出 `filename,label,note,source,location,split,sieve_verdict` TSV（默认 UTF-8，可选 BOM，读兼容 GB18030 / CRLF / `reviwe` / 忽略 Zone.Identifier），可直接给 T10 / T11 使用；不修改 `report.json`。
+- 测试与验收：
+  - store / unit：移动、整批 undo、hash drift、外部改表冲突、崩溃恢复、编码、重名、缺失文件、只读拒绝、collect 去重/策略/undo、无删除调用。
+  - HTTP API：用标准库客户端起本地服务测试，不依赖浏览器或外网；对 annotation 的移动请求返回拒绝且文件 sha 不变；缩略图按需返回。
+  - CLI 与 UI 交替操作同一份 labels.tsv / actions.jsonl / collect-log.jsonl 状态一致；read-only `annotation/` 的新候选只能通过 collect 追加，已有 161 张不可改动。
+  - 文档更新 README、AGENTS、`annotation/README.md`；不把真实语料或标注文件放进单元测试；不引入外部 CDN、云端鉴权、远程 SD 调用或文件删除。
+- 不做：不做云端 / 多用户鉴权（仅本机一次性 token）、不做桌面客户端、不自动改用户词表、不自动调用远程 SD 生成、不在 `annotation/` 移动已有基准图、不覆盖已有图片。
+
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE.
 - [x] F1. 计划合规审计：核对 T1 到 T9 全部完成、测试全绿、首版无范围蔓延（首版无 ML、无删除、无 GUI）；T10 是已批准的二期权项，T11 是已登记的提示词优化项，完成后单独核对。
@@ -454,6 +491,14 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 | OCR 误报装饰性字符、依赖重 | review 噪声或安装体积大 | 独立 `ocr` extra；实验性开启但 flag 默认 info 不改 verdict；最小文本框面积 / 置信度 / 字符数阈值；161 张上先测误报；懒加载；evidence 给出文本片段 |
 | semantic warn 让 review 更满 | keep 进一步减少 | 阈值保守；子项 `affects_verdict=false` 时记 info 不参与 verdict；先观察分布再决定是否计入 |
 
+| 标注与目录冲突 / 外部表格编辑覆盖 | 标签或移动状态丢失 | labels.tsv 权威 + actions 分离；mtime/hash 检测；写前备份、原子写；冲突视图不自动解决 |
+| 冻结验证集被误移动或删除 | T10/T11 基准失效 | annotation 只读路径校验；UI/CLI 共用策略函数；移动前 sha；复制到工作区替代移动；只读拒绝测试 |
+| 批量移动 / undo 出错 | 文件位置与标签不一致 | batch_id 事务日志；撤销前 sha 校验；外部改动只提示；整批撤销 |
+| 千张以上缩略图卡顿 | 审阅台不可用 | 按需 thumbnail API + 磁盘缓存 + 懒加载；不内嵌 base64 |
+| 本地服务被外部页面误调用 | 误写标签或移动 | 仅绑定 127.0.0.1；一次性 token；Origin 与路径白名单；拒绝目录穿越 |
+| collect 选择偏差或候选混入基准 | 指标不可比 | split=pool/baseline 分离；boundary 不做准确率估计；T10/T11 默认 baseline，显式 include-pool 或 v2 |
+| collect 复制占磁盘 / 重名 | 冗余或覆盖 | 默认 dry-run；count 限制；sha 去重；重名序号不覆盖 |
+
 ## Commit strategy
 - 每个 todo 一个 commit：首版 T1 到 T9 共 9 个，二期 T10 为可选第 10 个；Conventional Commits：`type(scope): summary`。
 - 测试与实现同一 commit。
@@ -472,6 +517,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - [x] README 与 AGENTS.md 就位，命令可复制即用。
 - [x] （二期 T10，可选）`sieve models fetch / verify` 校验哈希并缓存模型（含 OCR 模型），下载中断不留半包；模型选型、文本模式、batch 与单张一致性、OCR 实验结果、耗时与峰值内存记录在 `calibration.md`；在 150 张二分类验证集上报告 AUC / Spearman、bootstrap 95% CI 与 1024-only 子集结果，11 张 pending 排除；CLIP 相似度实测弱只记 info，美学分校准 AUC 0.906 默认启用；`affects_verdict` 默认 false 即 info 不参与 verdict；单图推理异常不崩溃；默认安装与默认测试不受影响。
 - [ ] （T11，待开始）`sieve prompt-report` 在 161 张验证集上输出 good / bad 率、Wilson CI、source 分层与 flag 标签冲突；`sieve prompt-variants` 生成 `正向 || 反向` 实验文件但不自动生成图片或调用远程服务；`sieve compare` 支持标签口径的前后对比。
+- [ ] （T12，待开始）`sieve collect` 默认 dry-run、`--yes` 只复制选中候选到 `annotation/images/` 并追加 `split=pool` 空白行、report 子集与 `collect-log.jsonl`，已有 161 基准不变；`sieve triage serve` 本地 127.0.0.1 可用，支持仅标注/标注并移动/仅移动、标注重载、整批 undo、按需缩略图与只读拒绝；CLI 与 UI 共用状态文件。
 
 ## 待补充的验证样本（已记录，后续可由用户提供）
 

@@ -47,3 +47,4 @@ annotation/
 - T10 semantic 校准：150 张二分类（good 65 / bad 85）算 AUC / Spearman，11 张 pending 排除；详见 `docs/t10-semantic-eval.md`。
 - T11 提示词优化：按人工 good / bad 率分析提示词字段、短语与模板；见 `.omo/plans/pattern-sieve.md` 的 T11。
 - 所有改动前后的指标记录在 `.omo/evidence/calibration.md`；不要把真实语料或本目录图片放进单元测试。
+- `sieve triage` 审阅台与 `sieve collect` 候选采集规划为 T12（待开始），届时会为 `labels.tsv` 增加 `split` 列（`baseline-161` / `pool`）；新候选只能走 append-only `sieve collect` 复制进本目录，已有图片保持只读。
