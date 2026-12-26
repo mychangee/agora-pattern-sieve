@@ -223,5 +223,5 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fet
 
 - 实施计划与调研证据：`.omo/plans/pattern-sieve.md`、`.omo/evidence/`
 - 标注目录与说明：`annotation/README.md`、`annotation/labels.tsv`、`annotation/docs/`
-- 工作台与候选采集（T12，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T12 章节
+- 工作台与候选采集（T12，待开始）、CLI 全功能 UI 覆盖（T13，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T12 / T13 章节
 - 二期模型清单与待补验证样本：`.omo/evidence/pending-inputs.md`

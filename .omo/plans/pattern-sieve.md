@@ -8,9 +8,9 @@
 
 **What it will NOT do:** 不删除、不改写任何原图；不调用远程 SD 服务；首版不引入 torch / CLIP / OCR 模型；不做母题语义识别（向日葵、云朵等）；不改动 `image-creator` 或 `pic_purge`。本项目没有 git remote 与 PR 平台，交付单元用 todo 编号 T1 到 T9 代替 PR 编号。
 
-**Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1 天）
+**Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1 天；T13 CLI 全功能 UI 覆盖另计约 1 到 1.5 天，需 T10/T11/T12 完成后开始）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4 与 T10 已完成并验证，90 个 pytest 通过（82 默认 + 8 ml）；T11（提示词闭环优化）、T12（标注与审阅工作台）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4 与 T10 已完成并验证，90 个 pytest 通过（82 默认 + 8 ml）；T11（提示词闭环优化）、T12（标注与审阅工作台）、T13（CLI 全功能 UI 覆盖）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -299,6 +299,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 | T10 | T9、F1 到 F4 | — | — |
 | T11 | T9 | — | T10 |
 | T12 | T9（可选读取 T10 measures） | — | T11 |
+| T13 | T10、T11、T12 | — | — |
 
 ### 共享写入与隔离
 - T3 到 T7 各自只写 `dimensions/<name>.py` 与 `tests/test_<name>.py`；不碰 `config.py`、`report.py`、`model.py`、`dimensions/__init__.py`。
@@ -388,6 +389,12 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   Acceptance criteria: 默认 `python3 -m pytest` 全绿、不联网、不依赖浏览器；新增 store / collect / triage API 测试覆盖移动、整批 undo、hash drift、外部改表冲突、崩溃恢复、GB18030 与 `reviwe`、重名、缺失文件、只读拒绝、collect 去重/策略/undo、无删除调用；`sieve collect --dry-run` 不产生文件，`--yes` 只复制选中图并追加 split=pool 空白行/日志/report 子集，基线 161 字节与标签不变，重复 sha 不复制；`sieve triage serve` 本地 127.0.0.1 接口响应正常，缩略图按需返回，API 对 annotation 移动返回拒绝且文件 sha 不变；普通 triage 工作区从 report 导入三桶（keep/review/reject）与任意互移（如 review→reject、review→keep）、整批 undo、外部改动检测通过；CLI 与 UI 写同一份 labels.tsv/actions.jsonl/collect-log.jsonl；导出 TSV 可直接被 `sieve prompt-report` / T10 评估读取；README 与 `annotation/README.md` 更新，代码中无 unlink/rmtree/os.remove 或外部网络调用。
   QA scenarios: 只读验证集移动 API/CLI → 拒绝且 hash 不变；只改标签 → 备份+原子写成功；外部 Excel 在页面打开时改 labels.tsv → 页面提示重载且不覆盖；两批 collect 重名/重复 sha → 不覆盖不复制重复；boundary/stratified/random 预选结果可复现（固定 seed）；`collect --undo` 只清理指定 batch；从 report 导入三桶后 keep/review/reject 各自归位（--copy 不改源、--move 搬源）；review→reject、review→keep、keep→reject 互移与整批撤销；批量移动 10 张显示确认并整批撤销；扫描任务在 UI 中显示进度；千张缩略图懒加载；CLI 与 UI 交替操作状态一致。
   Commit: Y | feat(triage): add collect, local review workbench and annotation-safe label editing
+- [ ] 13. （T13，待开始）CLI 全功能 UI 覆盖：所有命令与选项在本地工作台有等价入口
+  What to do / Must NOT do: 在 T10/T11/T12 完成后，把现有与已规划的全部 CLI 功能接入本地工作台 UI，并保持 CLI 与 UI 共用 service 层、参数校验、默认值、状态文件与安全策略。覆盖矩阵：`--version` / `--help` / 关于页显示版本、manifest 哈希、帮助与 README 链接；`scan` 全部参数（root、out、config、only_failed、quiet、print_config）与后台进度；`apply`（report、dest、verdict both/reject/review、dry-run、--yes 确认、mapping 结果）；`models list / fetch / verify`（only、mirror、model-dir、force、quiet、状态表、下载进度、校验错误、不自动下载）；T11 `prompt-report / prompt-variants / compare`（报告/标签选择、生成结果下载、变体文件、对比表、绝不远程生成）；T12 `collect / triage import-move-label-export-import-undo`（serve 本身由 CLI 启动）；`--config`、`--print-config`、config_hash 与错误中文提示。新增侧栏页面：扫描 / 审阅与标注 / 候选采集 / 归档搬运 / 模型管理 / 提示词分析 / 配置与关于。长任务（scan、fetch、apply、collect）走后端 job + 进度轮询/SSE，返回结构化结果与等价退出码。所有 CLI 选项在 UI 的“高级选项”中都可设置，不能只做子集；高风险动作（`apply --yes`、`fetch --force`、批量移动、`collect --yes`、`collect --undo`）必须确认弹窗并显示数量/目标/哈希摘要；继承 T12 的 127.0.0.1、一次性 token、Origin 与路径白名单、无 CDN/外网、只读 annotation 规则；不删除、不覆盖、不移动冻结基准。保持 CLI 行为向后兼容，不新增 CLI 之外的功能（只是把 CLI 功能搬进 UI）。Must NOT 引入远程 SD 调用、云端鉴权、前端构建链或 CDN；Must NOT 把真实语料/标注写进单元测试；Must NOT 在 UI 中省略任何 CLI 参数或隐藏高级选项；Must NOT 自动执行下载、搬运或删除。详细设计见 T13 一节。
+  Parallelization: T13 在 T10/T11/T12 完成后开始 | Blocked by: T10、T11、T12 | Blocks: —
+  Acceptance criteria: `python3 -m pytest` 全绿且默认不联网；CLI 选项与 UI 控件/服务 schema 的覆盖映射表完整（每个 CLI option 都有 UI 入口或明确的 serve 启动例外）；HTTP API 对 scan / apply / models list-fetch-verify / prompt-report / prompt-variants / compare / collect / triage import-move-label-export-import-undo 全部有本地服务测试；服务层与 CLI 共用同一实现（不复制逻辑）；`--version`、`--help`、`--print-config` 在 UI 中可查看；长任务可显示进度与最终结果；危险操作确认与只读拒绝测试通过；现有 CLI 命令默认行为与输出不回归。
+  QA scenarios: UI 触发 scan 并显示进度、生成报告；UI 对 apply 先 dry-run 预览，再确认执行并显示 mapping；UI 模型页 list 状态、verify 报错、fetch（本地 model_dir 或缓存）进度；T11 页面生成 prompt-report/变体文件/compare 表；T12 collect preview/undo、三桶互移与整批 undo；无网络时全部可用；UI 尝试移动 annotation 文件被拒绝且 sha 不变；高级选项面板显示全部 CLI 选项；刷新页面或服务重启后任务结果仍可查看。
+  Commit: Y | feat(ui): cover all CLI commands and options in local workbench
 
 ## 阈值校准与人工复核门
 
@@ -464,6 +471,26 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   - 文档更新 README、AGENTS、`annotation/README.md`；不把真实语料或标注文件放进单元测试；不引入外部 CDN、云端鉴权、远程 SD 调用或文件删除。
 - 不做：不做云端 / 多用户鉴权（仅本机一次性 token）、不做桌面客户端、不自动改用户词表、不自动调用远程 SD 生成、不在 `annotation/` 移动已有基准图、不覆盖已有图片。
 
+## T13：CLI 全功能 UI 覆盖（已登记，待开始）
+
+- 目标：把现有与已规划的全部 CLI 功能搬进本地工作台 UI，做到“CLI 有的，UI 都能做”；CLI 与 UI 共享同一 service 层、参数 schema、默认值、状态文件与安全策略，不维护两套逻辑。T13 不新增 CLI 之外的功能。
+- 覆盖范围（逐命令）：
+  - `--version` / `--help` / 关于：侧栏“配置与关于”显示版本、`model_manifest_hash`、`config_hash`、帮助文本与 README/计划链接。
+  - `scan`：目录输入/选择、`-o/--out`、`--config` 选择与 TOML 编辑校验、`--only-failed`、`--quiet`（进度开关）、`--print-config` 预览；后台任务 + 实时进度 + 完成后报告链接（report.json / tsV / review.html）与错误中文提示。
+  - `apply`：选择 report、`--dest`、`--verdict both/reject/review`、默认 dry-run 预览计划、`--yes` 二次确认、显示搬运统计与 `mapping.tsv`；沿用 SHA-256 校验、重名不覆盖、只搬不删。
+  - `models list / fetch / verify`：状态表（ok / cached / missing / bad / bundled / missing_extra、大小、路径）；`fetch` 的 `--only`（clip / ocr / 模型名）、`--mirror`、`--model-dir`、`--force`、`--quiet`、下载进度；`verify` 显示错误与等价非零结果；不自动下载，`--force` 必须确认。
+  - T11 `prompt-report / prompt-variants / compare`：选择 report 与标签文件、运行并下载 md/tsv/json；变体生成组别与输出 `正向 || 反向` 文件及命令文本；对比两份报告的 verdict / 标签 good 率 / flag 表；不调用远程生成。
+  - T12 `collect / triage import / move / label / export-labels / import-labels / undo`：全部 UI 入口已在 T12；`serve` 本身由 CLI 启动，是唯一明确例外。
+  - 配置与诊断：`--config` 加载与中文错误、`--print-config`、`config_hash`、模型 manifest 哈希、任务历史/结果查看。
+- UI 结构：侧栏页面分为 `扫描`、`审阅与标注`、`候选采集`、`归档搬运`、`模型管理`、`提示词分析`、`配置与关于`；每页默认值可见，全部 CLI 选项放在可展开的“高级选项”里，不省略。危险动作（`apply --yes`、`fetch --force`、批量移动、`collect --yes`、`collect --undo`）必须确认弹窗并显示数量、目标与哈希摘要；只读 annotation 规则继续由 UI 与 CLI 共用后端强制。
+- 后端与 API：把每个 CLI 命令封装为 service 函数（参数 dataclass 校验、返回结构化结果 + 等价退出码 + 进度回调）；HTTP 路由只负责参数解析、本地 token/Origin 校验、启动后台 job 与查询进度；长任务（scan / fetch / apply / collect / prompt-report）用 job id + 轮询/SSE；错误转为中文 message 与对应退出状态。所有文件操作沿用路径白名单、原子写、SHA-256 校验与不删除原则。
+- 测试与验收：
+  - 维护一份 CLI 选项 ↔ UI 控件 / API schema 的覆盖矩阵（文档 + 自动校验），确保每个 CLI option 都有 UI 入口（`serve` 启动为明确例外）。
+  - service 层单测与 CLI 共用；HTTP API 用标准库客户端本地测试：scan、apply dry-run/yes、models list/verify/fetch（本地 model-dir）、prompt-report、prompt-variants、compare、collect、triage import/move/label/export/import/undo；不需要浏览器或外网。
+  - 危险操作确认、只读拒绝、错误提示、进度与结果持久化、页面刷新/服务重启后可查看任务结果均有测试。
+  - 现有 CLI 命令行为与输出保持向后兼容；不把真实语料或标注写进单元测试。
+- 边界：不引入远程 SD 调用、云端鉴权、多用户、CDN 或前端构建链（保持原生本地静态 JS/CSS）；不新增 CLI 之外的能力；不改变 T10/T11/T12 的安全边界；不自动下载模型、搬运或删除文件。
+
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE.
 - [x] F1. 计划合规审计：核对 T1 到 T9 全部完成、测试全绿、首版无范围蔓延（首版无 ML、无删除、无 GUI）；T10 是已批准的二期权项，T11 是已登记的提示词优化项，完成后单独核对。
@@ -504,6 +531,12 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 | collect 选择偏差或候选混入基准 | 指标不可比 | split=pool/baseline 分离；boundary 不做准确率估计；T10/T11 默认 baseline，显式 include-pool 或 v2 |
 | collect 复制占磁盘 / 重名 | 冗余或覆盖 | 默认 dry-run；count 限制；sha 去重；重名序号不覆盖 |
 
+| UI 与 CLI 功能漂移 | UI 少实现选项或行为不一致 | CLI 与 UI 共用 service/参数 schema；维护覆盖矩阵并有自动校验；每个 CLI option 有 UI 入口或明确例外 |
+| 页面过重 / 危险操作误触 | 误搬运、误下载、误覆盖 | 侧栏分区 + 高级选项折叠；apply/fetch/force/批量移动/collect/undo 全部确认弹窗；冻结目录后端强制只读 |
+| 后台任务进度或结果丢失 | 长任务不可见或重复执行 | job id + 轮询/SSE + 结构化结果持久化；页面刷新/服务重启可恢复；任务不可重复提交 |
+| 无前端构建链带来的兼容性 | 页面在部分浏览器异常 | 原生静态 JS/CSS、本地静态资源；不需 npm/CDN；HTTP API 自动化测试覆盖 |
+| T11/T12 未完成阻塞 UI | T13 无法收尾 | T13 明确依赖 T10/T11/T12；页面随依赖完成接入；先做 service + CLI 映射再补 UI 页 |
+
 ## Commit strategy
 - 每个 todo 一个 commit：首版 T1 到 T9 共 9 个，二期 T10 为可选第 10 个；Conventional Commits：`type(scope): summary`。
 - 测试与实现同一 commit。
@@ -523,6 +556,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - [x] （二期 T10，可选）`sieve models fetch / verify` 校验哈希并缓存模型（含 OCR 模型），下载中断不留半包；模型选型、文本模式、batch 与单张一致性、OCR 实验结果、耗时与峰值内存记录在 `calibration.md`；在 150 张二分类验证集上报告 AUC / Spearman、bootstrap 95% CI 与 1024-only 子集结果，11 张 pending 排除；CLIP 相似度实测弱只记 info，美学分校准 AUC 0.906 默认启用；`affects_verdict` 默认 false 即 info 不参与 verdict；单图推理异常不崩溃；默认安装与默认测试不受影响。
 - [ ] （T11，待开始）`sieve prompt-report` 在 161 张验证集上输出 good / bad 率、Wilson CI、source 分层与 flag 标签冲突；`sieve prompt-variants` 生成 `正向 || 反向` 实验文件但不自动生成图片或调用远程服务；`sieve compare` 支持标签口径的前后对比。
 - [ ] （T12，待开始）`sieve collect` 默认 dry-run、`--yes` 只复制选中候选到 `annotation/images/` 并追加 `split=pool` 空白行、report 子集与 `collect-log.jsonl`，已有 161 基准不变；`sieve triage import` 可把 report 的 keep/review/reject 导入 `triage/{keep,review,reject}/`（dry-run 默认，--copy/--move，--yes）；工作台与 CLI 支持三桶任意互移（review→reject、review→keep、keep→reject）、整批 undo；`sieve triage serve` 本地 127.0.0.1 可用，支持仅标注/标注并移动/仅移动、标注重载、按需缩略图与只读拒绝；CLI 与 UI 共用状态文件。
+- [ ] （T13，待开始）所有 CLI 命令与选项在本地工作台有 UI 入口：scan、apply、models list/fetch/verify、prompt-report/prompt-variants/compare、collect、triage import/move/label/export/import/undo、version/help/config 诊断；CLI 与 UI 共用 service 与参数 schema，覆盖矩阵自动校验，危险动作确认与只读规则一致，默认测试离线可用。
 
 ## 待补充的验证样本（已记录，后续可由用户提供）
 
