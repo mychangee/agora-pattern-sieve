@@ -1,6 +1,6 @@
 # 97 张人工标注验证集基线（2026-12-26）
 
-来源：`labels/phase1-97.tsv`（用户填写）。文件实际编码为 GB18030 / GBK，CRLF 换行；已兼容读取并生成 UTF-8 归一化副本 `.omo/evidence/validation-97-labels-normalized.tsv`。原始文件未改动。
+来源：`annotation/source-labels/phase1-97.tsv`（用户填写）。文件实际编码为 GB18030 / GBK，CRLF 换行；已兼容读取并生成 UTF-8 归一化副本 `annotation/source-labels/phase1-97.normalized.tsv`。原始文件未改动。
 
 ## 标注填写情况
 

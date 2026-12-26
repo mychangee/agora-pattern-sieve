@@ -1,6 +1,6 @@
 # T10 semantic 维度实施与校准记录（2026-12-26）
 
-验证集：`.omo/evidence/validation-set-161.tsv`。150 张二分类（good 65 / bad 85）用于 AUC / 阈值；11 张 `review` 待定不参与二分类。标签原始编码 GB18030 / CRLF，已归一化读取。
+验证集：`annotation/labels.tsv`。150 张二分类（good 65 / bad 85）用于 AUC / 阈值；11 张 `review` 待定不参与二分类。标签原始编码 GB18030 / CRLF，已归一化读取。
 
 ## 模型选型（精度优先）
 
@@ -41,7 +41,7 @@ B/32 quantized，三种文本模式（150 张二分类）：
 
 - 161 张逐一跑 RapidOCR；命中 2 张：bad `sd-portrait_101021057031_dc59221b.png` 4 处 `米米`（置信度 0.89 到 0.933，框面积比 0.044 到 0.066）；good `sd-portrait_700915188913_e4b3a7cb.png` 1 处 `米粥`（置信度 0.603，框面积比 0.0285，低于默认 `ocr_min_confidence=0.7` 因此默认不报）。
 - 这些命中很可能是装饰图形被 OCR 误读成汉字；现有语料没有真实文字 / 水印标注。OCR 仅实验性开启，flag 默认 `info`，`ocr_affects_verdict = false`，不改 verdict。
-- 详见 `.omo/evidence/ocr-experiment.md`。
+- 详见 `annotation/docs/ocr-experiment.md`。
 
 ## 性能与资源
 

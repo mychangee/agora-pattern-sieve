@@ -5,5 +5,5 @@ __pycache__/
 .venv/
 sieve-out/
 待筛选_*/
-/image/
-/validation-97/
+/annotation/images/
+/annotation/meta/

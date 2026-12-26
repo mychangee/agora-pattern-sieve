@@ -1,6 +1,6 @@
 # 图案密集不可用的原因分析（基于 97 张语料，2026-12-26）
 
-数据来源：`.omo/evidence/report-real-97.json` 的 measures、`PromptFields` 与 flags；`image-creator` 源码与 wordlists 注释。
+数据来源：`annotation/reports/report-real-97.json` 的 measures、`PromptFields` 与 flags；`image-creator` 源码与 wordlists 注释。
 
 ## 观测统计
 

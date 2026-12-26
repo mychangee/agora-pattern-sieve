@@ -2,11 +2,11 @@
 
 ## 来源与口径
 
-- 97 张来自一期生成语料的人工标注：`labels/phase1-97.tsv`（GB18030/GBK，已归一化到 `.omo/evidence/validation-97-labels-normalized.tsv`）。
-- 64 张来自用户提供的 `pattern-sieve/image/`，按用户说明视为 **good**。忽略同目录 64 个 `*.png:Zone.Identifier` Windows 附加流文件（不是图片，scanner 按扩展名跳过）。全部 1024×1024、全部有提示词元数据；60 RGB + 4 RGBA。
+- 97 张来自一期生成语料的人工标注：`annotation/source-labels/phase1-97.tsv`（GB18030/GBK，已归一化到 `annotation/source-labels/phase1-97.normalized.tsv`）。
+- 64 张来自用户提供的 `pattern-sieve/annotation/images/`，按用户说明视为 **good**。忽略同目录 64 个 `*.png:Zone.Identifier` Windows 附加流文件（不是图片，scanner 按扩展名跳过）。全部 1024×1024、全部有提示词元数据；60 RGB + 4 RGBA。
 - 口径确认：`review` 为待定，不参与二分类；`reviwe` 拼写按 `review` 处理。
-- 合并清单：`.omo/evidence/validation-set-161.tsv`（filename、label、note、source、location、sieve_verdict）。
-- 基线报告：`.omo/evidence/report-real-97.json`（原 97 张）、`.omo/evidence/report-good-64.json`（新 64 张）。
+- 合并清单：`annotation/labels.tsv`（filename、label、note、source、location、sieve_verdict）。
+- 基线报告：`annotation/reports/report-real-97.json`（原 97 张）、`annotation/reports/report-good-64.json`（新 64 张）。
 
 ## 分布
 
@@ -70,6 +70,6 @@
 
 ## 2026-12-26 恢复记录
 
-- 用户误删了原一期移动目录 `sieve-out/dest/待筛选_*` 下的 97 张图；已从早先 T9 E2E 的 `/tmp/opencode/sieve-apply-copy` 与 `/tmp/opencode/sieve-apply-dest/待筛选_20261226_003318/` 备份恢复，共 97 张，SHA-256 与 `.omo/evidence/report-real-97.json` 一致。
-- 恢复目录：`pattern-sieve/validation-97/`（未进 git）；`.omo/evidence/validation-set-161.tsv` 的 `location` 已更新为 `pattern-sieve/validation-97/<filename>`，161 行全部指向存在的文件。
-- `image-creator/output/` 现有 100 张新生成图（1024×1024、30 个不同提示词），未标注；已扫描建立基线（review 95 / keep 3 / reject 2）并生成可选标注模板 `labels/regen-100.tsv`。不需要重新标注旧 97 张；新 100 张仅在需要扩充验证集或准备 T11 实验时再标。
+- 用户误删了原一期移动目录 `sieve-out/dest/待筛选_*` 下的 97 张图；已从早先 T9 E2E 的 `/tmp/opencode/sieve-apply-copy` 与 `/tmp/opencode/sieve-apply-dest/待筛选_20261226_003318/` 备份恢复，共 97 张，SHA-256 与 `annotation/reports/report-real-97.json` 一致。
+- 恢复目录：`pattern-sieve/annotation/images/`（未进 git）；`annotation/labels.tsv` 的 `location` 已更新为 `pattern-sieve/annotation/images/<filename>`，161 行全部指向存在的文件。
+- `image-creator/output/` 现有 100 张新生成图（1024×1024、30 个不同提示词），未标注；已扫描建立基线（review 95 / keep 3 / reject 2）并生成可选标注模板 `annotation/source-labels/regen-100.template.tsv`。不需要重新标注旧 97 张；新 100 张仅在需要扩充验证集或准备 T11 实验时再标。

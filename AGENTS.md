@@ -62,7 +62,8 @@ python3 -m pytest -m ml      # 7 个真实模型推理 / OCR 测试（需先 fet
 
 ## 计划与证据
 
+- 标注/验证集目录：`annotation/`（唯一冻结目录，图片只读，标签可改；图片在 `annotation/images/`，权威标签 `annotation/labels.tsv`，说明见 `annotation/README.md`）
 - 计划：`.omo/plans/pattern-sieve.md`
-- 校准：`.omo/evidence/calibration.md`、`.omo/evidence/t10-semantic-eval.md`、`.omo/evidence/ocr-experiment.md`
+- 校准：`.omo/evidence/calibration.md`、`annotation/docs/t10-semantic-eval.md`、`annotation/docs/ocr-experiment.md`
 - 调研：`.omo/evidence/baseline-survey.md`、`prompt-vocabulary.md`
 - 待补验证样本 / 二期模型：`.omo/evidence/pending-inputs.md`

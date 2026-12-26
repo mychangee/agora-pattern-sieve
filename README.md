@@ -100,7 +100,7 @@ sieve scan /path/to/images -o /path/to/out --config sieve.toml
 - CLIP 相似度在当前 161 张验证集上 AUC 仅 0.554，只作诊断，不适合当质量判据。
 - 美学分标定 AUC 0.906；默认模型组合 `clip_vit_b32_quantized` + `aesthetic_laion_vit_b_32`，B/16 CLIP 与 B/32 美学头 family 不匹配会报错。
 - OCR 不区分水印 / 签名 / 装饰误读，实验阶段只输出 `info`，不改 verdict。
-- 模型校准数据与 OCR 实验见 `.omo/evidence/t10-semantic-eval.md`、`.omo/evidence/ocr-experiment.md`。
+- 模型校准数据与 OCR 实验见 `annotation/docs/t10-semantic-eval.md`、`annotation/docs/ocr-experiment.md`。
 
 ### 元数据说明
 
@@ -155,13 +155,30 @@ ocr_min_confidence = 0.7
 
 - 模型清单随包发布在 `src/pattern_sieve/model_manifest.json`，固定 URL、SHA-256、大小与许可证；缓存目录 `${XDG_CACHE_HOME:-~/.cache}/pattern-sieve/models`。
 - `sieve models fetch` 默认拉取全部模型（含 B/32、B/16 的 quantized / fp32 候选），可用 `--only clip` / `--only ocr` 只拉一部分，用 `--mirror` 指定镜像（如 `https://hf-mirror.com`）或用 `--model-dir` 从本地目录复制。下载使用临时文件 + 文件锁 + 原子重命名，哈希不符会失败退出。
-- 默认选型：`clip_vit_b32_quantized` + `aesthetic_laion_vit_b_32`；精度优先对比结果与 161 张验证集校准见 `.omo/evidence/t10-semantic-eval.md`。
+- 默认选型：`clip_vit_b32_quantized` + `aesthetic_laion_vit_b_32`；精度优先对比结果与 161 张验证集校准见 `annotation/docs/t10-semantic-eval.md`。
 - 选择 `clip_vit_b16_*` 时会因美学头 family 不匹配报错；若要换 B/16 需改用匹配的美学模型或关闭 `aesthetic_enabled`。
 - 开启 `semantic` 后，2026-12-26 实测 64 张 full semantic（CLIP + 美学 + OCR）约 68s、峰值 RSS 615MB；OCR 是主要耗时项。
 
 ## 人工标注文件与反馈用途
 
-标准标注文件是 TSV（制表符分隔）。当前的 `labels/*.tsv`、`.omo/evidence/validation-set-161.tsv` 都遵循这个约定；后续 `sieve triage` 审阅台 / 操作台导出的标注文件也使用同一 schema，可以直接复用现有分析脚本，不需要转换。
+### annotation/ 标注专用目录
+
+所有标注相关图片、标签、报告与文档集中在 `annotation/`，不再分散在多个目录：
+
+```text
+annotation/
+├── README.md
+├── labels.tsv                 # 统一标注清单（161 行）
+├── images/                    # 161 张验证集图片，扁平存放（未进 git）
+├── source-labels/             # 原始 97 标注（GB18030）、UTF-8 归一化副本、新 100 张模板
+├── reports/                   # 97 / 64 张基线 report 与缩略图墙
+├── docs/                      # 验证集分析、T10 校准、OCR 实验记录
+└── meta/                      # Windows Zone.Identifier 附件（忽略）
+```
+
+**`annotation/` 是唯一冻结的标注 / 验证集目录**：操作台或命令行只能修改 `annotation/labels.tsv`，不能移动、改名、删除或覆盖 `annotation/images/` 下的 161 张图片。其他目录（`image-creator/output/`、`triage/` 等）都是普通工作区，可以自由移动整理；如果确实要处理某张验证集图片，先复制到工作区再移动。
+
+标准标注文件是 TSV（制表符分隔）。权威文件是 `annotation/labels.tsv`；原始标注与模板在 `annotation/source-labels/`；后续 `sieve triage` 审阅台 / 操作台导出的标注文件也使用同一 schema，可以直接复用现有分析脚本，不需要转换。
 
 列定义：
 
@@ -175,7 +192,7 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 - `filename`：图片文件名，作为主键；同一批图片文件名不重复。
 - `label`：`good`、`bad` 或 `review`；留空表示未标注。`review` 是待定，明确不参与二分类统计。
 - `note`：可选备注，记录原因或标签，如 `密集图案`、`配色不适`、`pair-1`。
-- `location`：可选路径，仅用于找图和兼容旧模板；文件移动后以 `validation-set-*.tsv` 或操作台的当前目录为准。
+- `location`：可选路径，仅用于找图和兼容旧模板；`annotation/labels.tsv` 当前统一指向 `pattern-sieve/annotation/images/<filename>`。
 - 编码兼容 UTF-8、UTF-8 BOM、GB18030 和 CRLF；`reviwe` 等拼写差异会归一化为 `review`，`Zone.Identifier` 会被忽略。
 
 ### 操作台产出的标注文件
@@ -189,7 +206,7 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 3. **T10 semantic 校准**：用 good / bad 标签计算美学分与 CLIP 相似度的方向、AUC / Spearman 与置信区间，决定阈值、是否启用、是否影响 verdict；`review` 待定排除在二分类之外。有真实文字 / 水印标注时也可校准 OCR。
 4. **T11 提示词优化**：按提示词字段、短语和模板统计 good / bad 率，找高风险词与模板，生成对比提示词变体。
 5. **可选轻量质量头**：标注量足够且相对均衡时，可在 CLIP 图像 embedding 上训练小型线性 / 逻辑回归头，训练前必须留出独立验证集避免过拟合；当前 T10 只用固定 LAION 美学头，尚未训练自定义头。
-6. **固定基准与审计**：`validation-97/` + `image/` 的 161 张作为固定验证集，改动前后结果写入 `.omo/evidence/calibration.md`，并跑 `pytest` 回归；不把真实语料或标注写入单元测试。
+6. **固定基准与审计**：`annotation/images/` 下 161 张与 `annotation/labels.tsv` 作为固定验证集，改动前后结果写入 `.omo/evidence/calibration.md`，并跑 `pytest` 回归；不把真实语料或标注写入单元测试。
 
 反馈方式：把标注文件放到项目内或告知路径即可，本机读取，不上传网络。只给路径、标注分布、改动前后指标与仍然抓不到的样本，不承诺超出样本量的泛化效果。
 
@@ -200,9 +217,10 @@ python3 -m pytest            # 82 个默认测试，离线、不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fetch 模型）
 ```
 
-默认测试与 E2E 只用 Pillow 合成夹具，不依赖真实语料、网络或模型权重。真实语料校准记录见 `.omo/evidence/calibration.md`、`.omo/evidence/t10-semantic-eval.md`、`.omo/evidence/ocr-experiment.md`。
+默认测试与 E2E 只用 Pillow 合成夹具，不依赖真实语料、网络或模型权重。真实语料校准记录见 `.omo/evidence/calibration.md`、`annotation/docs/t10-semantic-eval.md`、`annotation/docs/ocr-experiment.md`。
 
 ## 项目文档
 
 - 实施计划与调研证据：`.omo/plans/pattern-sieve.md`、`.omo/evidence/`
+- 标注目录与说明：`annotation/README.md`、`annotation/labels.tsv`、`annotation/docs/`
 - 二期模型清单与待补验证样本：`.omo/evidence/pending-inputs.md`
