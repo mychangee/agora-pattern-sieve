@@ -13,3 +13,9 @@ sieve-out/
 /annotation/collect-log.jsonl
 annotation/.triage.lock
 .triage-cache/
+annotation/meta/jobs/
+annotation/versions/*/images/
+annotation/versions/.tmp-*/
+.triage-undo/
+triage-out/
+import-log.jsonl

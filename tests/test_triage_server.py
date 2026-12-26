@@ -15,7 +15,7 @@ from . import fixtures as fx
 
 @contextlib.contextmanager
 def running_server(root: Path, token: str = "tok"):
-    server = create_server(root, token=token)
+    server = create_server(root, token=token, allow_roots=[root.parent])
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -84,8 +84,13 @@ def test_auth_host_headers_and_page(tmp_path: Path):
         status, _, _ = request(server, "GET", "/api/state", headers={"Host": "evil.example"})
         assert status == 403
         status, raw, headers = request(server, "GET", "/?token=tok", auth=False)
-        assert status == 200 and "审阅工作台".encode() in raw
+        assert status == 303 and headers.get("location") == "/"
         assert "sieve_session=tok" in headers.get("set-cookie", "")
+        status, _, _ = request(server, "GET", "/?token=tok", auth=False)
+        assert status == 401
+        status, raw, headers = request(server, "GET", "/", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 200 and "审阅工作台".encode() in raw
+        assert "nonce-" in headers.get("content-security-policy", "")
         status, _, _ = request(server, "GET", "/api/state", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 200
 
