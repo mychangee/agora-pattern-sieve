@@ -49,6 +49,8 @@ src/pattern_sieve/
 - 文件名一致性检查只看 `<style>_<seed>_<content_sha[:8]>.png`；PNG 的 `sha256` 字段不是文件字节哈希（生成器在写入文本块前算的），绝不拿它比对文件哈希。
 - `scan` 只读；`-o` 不能在扫描目录内部。`apply` 默认 dry-run，`--yes` 才搬；搬运前重算 SHA-256；只搬 reject / review；不覆盖同名（加序号）；不出现 `unlink / rmtree / os.remove`。
 
+`run_pipeline` 支持可选 `progress(done, total, label)` 回调，CLI 在交互终端且非 `--quiet` 时用 Rich Progress 展示；`fetch_models` 同样支持 `progress(done_bytes, total_bytes, filename)`。
+
 ## 测试
 
 ```bash

@@ -66,8 +66,15 @@ def test_fetch_and_verify_from_local_dir(tmp_path: Path, monkeypatch):
     cache = tmp_path / "cache"
     monkeypatch.setattr(models, "MANIFEST_PATH", manifest_path)
     monkeypatch.setattr(models, "cache_dir", lambda: cache)
-    results = models.fetch_models(model_dir=str(local_dir), quiet=True)
+    updates = []
+    results = models.fetch_models(
+        model_dir=str(local_dir),
+        quiet=True,
+        progress=lambda done, total, label: updates.append((done, total, label)),
+    )
     assert results == {"toy.onnx": "copied"}
+    assert updates[0] == (0, len(payload), "")
+    assert updates[-1] == (len(payload), len(payload), "toy.onnx")
     assert (cache / "toy.onnx").read_bytes() == payload
     assert models.verify_models() == []
     (cache / "toy.onnx").write_bytes(b"tampered")

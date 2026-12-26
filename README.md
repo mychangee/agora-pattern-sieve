@@ -19,7 +19,7 @@ pip install --break-system-packages --no-build-isolation \
   -i https://mirrors.aliyun.com/pypi/simple/ -e '.[dev]'
 ```
 
-安装后命令是 `sieve`（在 `~/.local/bin`）。如果当前 shell 找不到，可用 `python3 -m pattern_sieve` 或把 `~/.local/bin` 加进 `PATH`。
+安装后命令是 `sieve`（在 `~/.local/bin`）。如果当前 shell 找不到，可用 `python3 -m pattern_sieve` 或把 `~/.local/bin` 加进 `PATH`。在交互终端运行时，`sieve scan` 与 `sieve models fetch` 会显示进度条；`--quiet` 可关闭；输出被重定向时自动不显示。
 
 可选 ML / OCR 依赖：
 

@@ -7,6 +7,7 @@ from typing import Optional
 
 import typer
 from rich.console import Console
+from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
 from . import __version__
@@ -71,8 +72,38 @@ def scan_command(
         typer.echo(f"错误：输出目录不能位于被扫描目录内部：{out}", err=True)
         raise typer.Exit(2)
 
+    console = Console()
+    def _run_scan():
+        if quiet:
+            return run_pipeline(root, cfg)
+        if console.is_terminal:
+            with Progress(
+                TextColumn("{task.description}"),
+                BarColumn(),
+                MofNCompleteColumn(),
+                TimeElapsedColumn(),
+                console=console,
+                transient=True,
+            ) as progress:
+                task = progress.add_task("扫描", total=None)
+
+                def callback(done: int, total: int, label: str) -> None:
+                    description = "扫描 " + (label[:48] if label else "")
+                    progress.update(task, completed=done, total=total or None, description=description)
+
+                return run_pipeline(root, cfg, progress=callback)
+        last = [-1]
+
+        def plain_callback(done: int, total: int, label: str) -> None:
+            percent = int(done * 100 / total) if total else 100
+            if percent == 100 or percent >= last[0] + 10:
+                last[0] = percent
+                typer.echo(f"扫描进度 {done}/{total} ({percent}%) {label}".rstrip())
+
+        return run_pipeline(root, cfg, progress=plain_callback)
+
     try:
-        records = run_pipeline(root, cfg)
+        records = _run_scan()
     except ModelError as exc:
         typer.echo(f"错误：{exc}", err=True)
         raise typer.Exit(2)
@@ -81,7 +112,6 @@ def scan_command(
     paths = write_report(Path(out), report_records, root, cfg)
 
     if not quiet:
-        console = Console()
         console.print(
             f"扫描 {len(records)} 张：reject {all_verdicts.get('reject', 0)}，"
             f"review {all_verdicts.get('review', 0)}，keep {all_verdicts.get('keep', 0)}"
@@ -202,14 +232,60 @@ def models_fetch_command(
     force: bool = typer.Option(False, "--force", help="强制重新获取"),
     quiet: bool = typer.Option(False, "--quiet", help="不打印下载进度"),
 ) -> None:
-    try:
-        results = fetch_models(
+    console = Console()
+    def _run_fetch():
+        if quiet:
+            return fetch_models(
+                only=only,
+                mirror=mirror,
+                model_dir=str(model_dir) if model_dir else None,
+                force=force,
+                quiet=quiet,
+            )
+        if console.is_terminal:
+            with Progress(
+                TextColumn("{task.description}"),
+                BarColumn(),
+                MofNCompleteColumn(),
+                TimeElapsedColumn(),
+                console=console,
+                transient=True,
+            ) as progress:
+                task = progress.add_task("获取模型", total=None)
+
+                def callback(done: int, total: int, label: str) -> None:
+                    description = "模型 " + (label[:48] if label else "")
+                    progress.update(task, completed=done, total=total or None, description=description)
+
+                return fetch_models(
+                    only=only,
+                    mirror=mirror,
+                    model_dir=str(model_dir) if model_dir else None,
+                    force=force,
+                    quiet=quiet,
+                    progress=callback,
+                )
+        last = [-1]
+
+        def plain_callback(done: int, total: int, label: str) -> None:
+            percent = int(done * 100 / total) if total else 100
+            if percent == 100 or percent >= last[0] + 10:
+                last[0] = percent
+                typer.echo(
+                    f"模型进度 {done / 1_000_000:.1f}MB/{total / 1_000_000:.1f}MB ({percent}%) {label}".rstrip()
+                )
+
+        return fetch_models(
             only=only,
             mirror=mirror,
             model_dir=str(model_dir) if model_dir else None,
             force=force,
             quiet=quiet,
+            progress=plain_callback,
         )
+
+    try:
+        results = _run_fetch()
     except ModelError as exc:
         typer.echo(f"错误：{exc}", err=True)
         raise typer.Exit(2)

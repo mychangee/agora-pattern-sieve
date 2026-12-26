@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .dimensions import discover_dimensions
 from .model import DimensionResult, ImageRecord, aggregate_verdict
 from .scanner import build_prompt_meta, load_image, read_metadata, scan_images
 
 
-def run_pipeline(root: Path, config: dict[str, dict[str, Any]]) -> list[ImageRecord]:
+def run_pipeline(
+    root: Path,
+    config: dict[str, dict[str, Any]],
+    progress: Callable[[int, int, str], None] | None = None,
+) -> list[ImageRecord]:
     root = Path(root)
     paths = scan_images(root)
     dims = discover_dimensions()
@@ -19,21 +23,6 @@ def run_pipeline(root: Path, config: dict[str, dict[str, Any]]) -> list[ImageRec
     }
     records: list[ImageRecord] = []
     log_cache: dict[Path, dict[str, dict[str, str]]] = {}
-    for path in paths:
-        raw = read_metadata(path, log_cache)
-        meta = build_prompt_meta(raw)
-        records.append(
-            ImageRecord(
-                path=path,
-                rel_path=path.relative_to(root),
-                sha256=raw.file_sha256,
-                width=raw.width,
-                height=raw.height,
-                meta=meta,
-                decode_ok=raw.decode_ok,
-            )
-        )
-
     single_dims = {name: dim for name, dim in enabled.items() if not hasattr(dim, "measure_batch")}
     batch_dims = {name: dim for name, dim in enabled.items() if hasattr(dim, "measure_batch")}
     batch_results: dict[str, dict[Path, DimensionResult]] = {name: {} for name in batch_dims}
@@ -52,7 +41,22 @@ def run_pipeline(root: Path, config: dict[str, dict[str, Any]]) -> list[ImageRec
             batch_results[name][record.path] = result
         buffer.clear()
 
-    for record in records:
+    total = len(paths)
+    if progress:
+        progress(0, total, "")
+    for index, path in enumerate(paths):
+        raw = read_metadata(path, log_cache)
+        meta = build_prompt_meta(raw)
+        record = ImageRecord(
+            path=path,
+            rel_path=path.relative_to(root),
+            sha256=raw.file_sha256,
+            width=raw.width,
+            height=raw.height,
+            meta=meta,
+            decode_ok=raw.decode_ok,
+        )
+        records.append(record)
         image = load_image(record.path) if record.decode_ok else None
         for name in sorted(single_dims):
             record.results.append(single_dims[name].measure(record.path, image, record.meta, config[name]))
@@ -62,6 +66,8 @@ def run_pipeline(root: Path, config: dict[str, dict[str, Any]]) -> list[ImageRec
             if len(buffers[name]) >= max(1, size):
                 flush(name)
         image = None
+        if progress:
+            progress(index + 1, total, path.relative_to(root).as_posix())
 
     for name in sorted(batch_dims):
         flush(name)

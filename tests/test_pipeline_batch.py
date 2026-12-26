@@ -46,10 +46,14 @@ def test_pipeline_uses_batch_hook_and_chunks(tmp_path: Path, monkeypatch):
     batch = BatchDim()
     monkeypatch.setattr(pipeline, "discover_dimensions", lambda: {"single": SingleDim(), "batch": batch})
     cfg = {"single": {"enabled": True}, "batch": {"enabled": True, "batch_size": 2}}
-    records = pipeline.run_pipeline(tmp_path, cfg)
+    updates = []
+    records = pipeline.run_pipeline(tmp_path, cfg, progress=lambda done, total, label: updates.append((done, total, label)))
     assert [r.verdict for r in records] == ["keep", "keep", "keep"]
     assert [len(r.results) for r in records] == [2, 2, 2]
     assert batch.calls == [["a.png", "b.png"], ["c.png"]]
+    assert updates[0] == (0, 3, "")
+    assert [u[0] for u in updates] == [0, 1, 2, 3]
+    assert updates[-1] == (3, 3, "c.png")
 
 
 def test_pipeline_batch_dim_skips_corrupt_image(tmp_path: Path, monkeypatch):

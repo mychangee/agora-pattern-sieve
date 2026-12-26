@@ -7,7 +7,7 @@ import os
 import shutil
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 MANIFEST_PATH = Path(__file__).with_name("model_manifest.json")
 
@@ -110,12 +110,32 @@ def _candidate_urls(spec: dict[str, Any], mirror: str | None) -> list[str]:
     return urls
 
 
-def _download(url: str, target: Path, expected_sha: str, expected_size: int | None, timeout: float = 120.0) -> None:
+def _download(
+    url: str,
+    target: Path,
+    expected_sha: str,
+    expected_size: int | None,
+    timeout: float = 120.0,
+    progress: Callable[[int, int, str], None] | None = None,
+    label: str = "",
+) -> None:
     request = urllib.request.Request(url, headers={"User-Agent": "pattern-sieve/0.1"})
     tmp = target.with_name(target.name + ".part")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response, tmp.open("wb") as handle:
-            shutil.copyfileobj(response, handle, length=1 << 20)
+            total_size = expected_size
+            content_length = response.headers.get("Content-Length") if response.headers else None
+            if total_size is None and content_length and content_length.isdigit():
+                total_size = int(content_length)
+            done = 0
+            while True:
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                done += len(chunk)
+                if progress:
+                    progress(done, total_size or done, label)
         if expected_size is not None and tmp.stat().st_size != expected_size:
             raise ModelError(f"文件大小不符：{target.name}，期望 {expected_size}，实际 {tmp.stat().st_size}")
         actual = sha256_file(tmp)
@@ -145,14 +165,25 @@ def fetch_models(
     model_dir: str | None = None,
     force: bool = False,
     quiet: bool = False,
+    progress: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, str]:
     manifest = load_manifest()
     selected = _select_models(manifest, only)
     cache = cache_dir()
     cache.mkdir(parents=True, exist_ok=True)
     results: dict[str, str] = {}
+    total_bytes = sum(
+        int(spec.get("size") or 0)
+        for entry in selected.values()
+        for spec in entry.get("files", [])
+        if not (entry.get("kind", "").startswith("ocr") and spec.get("package_path"))
+    )
+    done_bytes = 0
+    if progress:
+        progress(0, total_bytes, "")
     for name, entry in selected.items():
         for spec in entry.get("files", []):
+            size = int(spec.get("size") or 0)
             if entry.get("kind", "").startswith("ocr") and spec.get("package_path"):
                 path = _bundled_ocr_path(spec)
                 if not path.is_file():
@@ -164,6 +195,9 @@ def fetch_models(
             target = cache / spec["filename"]
             if not force and target.is_file() and sha256_file(target) == spec["sha256"]:
                 results[spec["filename"]] = "cached"
+                done_bytes += size
+                if progress:
+                    progress(done_bytes, total_bytes, spec["filename"])
                 continue
             if force:
                 target.unlink(missing_ok=True)
@@ -171,6 +205,9 @@ def fetch_models(
             with _file_lock(lock):
                 if not force and target.is_file() and sha256_file(target) == spec["sha256"]:
                     results[spec["filename"]] = "cached"
+                    done_bytes += size
+                    if progress:
+                        progress(done_bytes, total_bytes, spec["filename"])
                     continue
                 if model_dir:
                     source = Path(model_dir) / spec["filename"]
@@ -183,13 +220,29 @@ def fetch_models(
                     shutil.copyfile(source, tmp)
                     os.replace(tmp, target)
                     results[spec["filename"]] = "copied"
+                    done_bytes += size
+                    if progress:
+                        progress(done_bytes, total_bytes, spec["filename"])
                     continue
                 last_error: Exception | None = None
+                base_done = done_bytes
+
+                def _progress(local_done: int, _local_total: int, label: str) -> None:
+                    if progress:
+                        progress(base_done + local_done, total_bytes, label)
+
                 for url in _candidate_urls(spec, mirror):
                     try:
                         if not quiet:
                             print(f"下载 {spec['filename']} <- {url}")
-                        _download(url, target, spec["sha256"], spec.get("size"))
+                        _download(
+                            url,
+                            target,
+                            spec["sha256"],
+                            spec.get("size"),
+                            progress=_progress if progress else None,
+                            label=spec["filename"],
+                        )
                         results[spec["filename"]] = "downloaded"
                         last_error = None
                         break
@@ -197,6 +250,9 @@ def fetch_models(
                         last_error = exc
                 if last_error is not None:
                     raise last_error
+                done_bytes += size
+                if progress:
+                    progress(done_bytes, total_bytes, spec["filename"])
     return results
 
 
