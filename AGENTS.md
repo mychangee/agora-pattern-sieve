@@ -33,7 +33,9 @@ src/pattern_sieve/
 │   ├── duplicates.py
 │   └── semantic.py      # 可选：CLIP 图文相似度、LAION 美学分、实验性 OCR（默认关）
 ├── report.py            # report.json / report.tsv / 自包含 review.html
-└── mover.py             # apply 计划、SHA-256 校验、shutil.move、mapping.tsv
+├── mover.py             # apply 计划、SHA-256 校验、shutil.move、mapping.tsv
+├── triage.py            # T12：annotation 迁移/标签/三桶移动/undo/冲突/collect/import/export
+└── triage_server.py     # T12：本地 127.0.0.1 工作台 HTTP API + 原生 HTML/JS
 ```
 
 ## 约定
@@ -58,7 +60,15 @@ python3 -m pytest            # 82 默认测试，离线不依赖模型
 python3 -m pytest -m ml      # 7 个真实模型推理 / OCR 测试（需先 fetch 模型）
 ```
 
-夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 90 个测试（82 默认 + 8 ml）。
+夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 105 个测试（97 默认 + 8 ml）。
+
+## T12 约定
+
+- `annotation/` 是唯一冻结目录：`annotation/images/` 已有图片只读，标签 `annotation/labels.tsv`（列含 `split`, `sha256`）可改但写前备份、原子写、If-Match 乐观并发；新候选只允许 append-only `sieve collect`。
+- 普通 `triage/` 工作区三桶 `keep/review/reject` 可移动，移动/整批 undo 写 `actions.jsonl`；不删除文件。
+- `sieve collect` 默认 dry-run；`--yes` 才复制；撤销只把副本移到 `annotation/meta/collect-undo/<batch>/` 并移除行。
+- `triage_server` 仅绑定 127.0.0.1，Host/Origin/CSRF/token/路径白名单/CSP 等安全头必须保留；缩略图按需缓存，不内嵌 base64。
+- `sieve.toml` 的 `clip_affects_verdict` / `ocr_affects_verdict` / `aesthetic_fail_threshold` 可能由用户本地调整；不要把用户未提交配置改动当默认值覆盖。
 
 ## 计划与证据
 

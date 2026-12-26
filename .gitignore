@@ -6,4 +6,10 @@ __pycache__/
 sieve-out/
 待筛选_*/
 /annotation/images/
-/annotation/meta/
+/annotation/meta/backups/
+/annotation/meta/collect-undo/
+/annotation/meta/windows-zone-identifiers/
+/annotation/meta/actions.jsonl
+/annotation/collect-log.jsonl
+annotation/.triage.lock
+.triage-cache/

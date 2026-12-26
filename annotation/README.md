@@ -33,7 +33,8 @@ annotation/
 - 总行数 161：good 65（其中 64 张来自旧 `image/`，1 张来自 97 张标注）、bad 85、review 11（待定，不参与二分类）。
 - `review` / `reviwe` 均为待定；`reviwe` 已是归一化前的历史拼写。
 - 标签格式：UTF-8 TSV；原始 `source-labels/phase1-97.tsv` 为 GB18030 + CRLF，兼容读取。
-- 标签列：`filename`、`label`、`note`、`source`、`location`、`sieve_verdict`。`location` 相对 `/home/opencode/oc-project`，当前全部为 `pattern-sieve/annotation/images/<filename>`。
+- 标签列：`filename`、`label`、`note`、`source`、`location`、`split`、`sieve_verdict`、`sha256`。`split` 现有 161 行为 `baseline-161`，`sieve collect` 新候选为 `pool`；`location` 相对 `/home/opencode/oc-project`，当前全部为 `pattern-sieve/annotation/images/<filename>`。
+- `meta/schema.json` 记录 schema 版本；写标签前备份落在 `meta/backups/`（未进 git）。
 
 ## 只读规则
 
@@ -47,4 +48,4 @@ annotation/
 - T10 semantic 校准：150 张二分类（good 65 / bad 85）算 AUC / Spearman，11 张 pending 排除；详见 `docs/t10-semantic-eval.md`。
 - T11 提示词优化：按人工 good / bad 率分析提示词字段、短语与模板；见 `.omo/plans/pattern-sieve.md` 的 T11。
 - 所有改动前后的指标记录在 `.omo/evidence/calibration.md`；不要把真实语料或本目录图片放进单元测试。
-- `sieve triage` 审阅台与 `sieve collect` 候选采集规划为 T12（待开始），届时会为 `labels.tsv` 增加 `split` 列（`baseline-161` / `pool`）；新候选只能走 append-only `sieve collect` 复制进本目录，已有图片保持只读。
+- `sieve triage` 审阅台与 `sieve collect` 候选采集（T12）已实现：`sieve triage serve annotation` 打开工作台；`sieve collect` 默认 dry-run，`--yes` 才复制并追加 `split=pool` 空白行；新候选只能走 append-only `sieve collect`，已有图片保持只读。

@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "frozen": true,
+  "columns": [
+    "filename",
+    "label",
+    "note",
+    "source",
+    "location",
+    "split",
+    "sieve_verdict",
+    "sha256"
+  ],
+  "tables": {
+    "labels": [
+      "filename",
+      "label",
+      "note",
+      "source",
+      "location",
+      "split",
+      "sieve_verdict",
+      "sha256"
+    ],
+    "actions": "actions.jsonl",
+    "collect_log": "collect-log.jsonl"
+  }
+}

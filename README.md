@@ -197,7 +197,7 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 
 ### 操作台产出的标注文件
 
-`sieve triage` 操作台（规划为 T12，尚未实现）按上面的 schema 导出 `labels.tsv`，用户也可以用 Excel / LibreOffice 直接编辑同一文件。操作台只写标注、写标注并移动文件、只移动文件三种模式都保持 `labels.tsv` 与 `actions.jsonl` 分离，因此操作台产出的文件可以直接被 T10 / T11 分析读取；表格编辑后也可用 `import-labels` 或重新载入同步回操作台。
+`sieve triage` 操作台（T12 已实现）按上面的 schema 导出 `labels.tsv`，用户也可以用 Excel / LibreOffice 直接编辑同一文件。操作台只写标注、写标注并移动文件、只移动文件三种模式都保持 `labels.tsv` 与 `actions.jsonl` 分离，因此操作台产出的文件可以直接被 T10 / T11 分析读取；表格编辑后也可用 `import-labels` 或重新载入同步回操作台。
 
 ### 这些标注用来做什么
 
@@ -210,10 +210,40 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 
 反馈方式：把标注文件放到项目内或告知路径即可，本机读取，不上传网络。只给路径、标注分布、改动前后指标与仍然抓不到的样本，不承诺超出样本量的泛化效果。
 
+## 标注与审阅工作台（T12）
+
+```bash
+# 迁移现有 annotation/labels.tsv：补 split/sha256，写 schema 与备份
+sieve triage migrate-annotation annotation --yes
+
+# 启动本地工作台（只绑定 127.0.0.1，随机端口 + token URL）
+sieve triage serve annotation
+
+# 从 report 预览/采集候选到 annotation/images/（默认 dry-run）
+sieve collect out/report.json --to annotation --count 30 --strategy boundary
+sieve collect out/report.json --to annotation --count 30 --strategy boundary --yes
+sieve collect --undo --batch <batch-id> --to annotation --yes
+
+# 普通工作区三桶导入/互移（默认 dry-run，加 --yes 执行）
+sieve triage import out/report.json --workdir triage/ --copy
+sieve triage move triage/ --to reject a.png b.png --yes
+sieve triage label annotation a.png --label good --note "配色合适"
+sieve triage conflicts annotation
+sieve triage export-labels annotation -o labels.tsv
+sieve triage import-labels annotation labels.tsv
+sieve triage undo annotation
+```
+
+- `annotation/` 是唯一冻结目录：`annotation/images/` 已有图片不可移动、改名、删除或覆盖；只允许改 `annotation/labels.tsv`（写前备份、原子写入、If-Match 乐观并发）或通过 append-only `sieve collect` 追加候选。
+- 普通 `triage/` 工作区可自由移动三桶，移动/整批 undo 写入 `actions.jsonl`；主指标仍以 `annotation/labels.tsv` 为准。
+- `sieve collect` 默认 dry-run；复制前按 SHA-256 去重、检查 `--max-bytes` / 磁盘空间、同名不同 sha 用 `<stem>-<sha8>.png`；新行写 `split=pool`、`source=pool-<batch>`；撤销批次只移动到 `annotation/meta/collect-undo/<batch>/`，不删除文件。
+- 工作台 API 需要 token / Host 校验 / Origin / CSRF；响应带 CSP、nosniff、no-referrer；缩略图按需缓存，不内嵌 base64。
+- 标注文件读取兼容 UTF-8 / UTF-8 BOM / GB18030 / CRLF；`reviwe` 自动归一化，忽略 `Zone.Identifier`。
+
 ## 测试
 
 ```bash
-python3 -m pytest            # 82 个默认测试，离线、不依赖模型
+python3 -m pytest            # 97 个默认测试，离线、不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fetch 模型）
 ```
 
@@ -223,5 +253,5 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fet
 
 - 实施计划与调研证据：`.omo/plans/pattern-sieve.md`、`.omo/evidence/`
 - 标注目录与说明：`annotation/README.md`、`annotation/labels.tsv`、`annotation/docs/`
-- 工作台与候选采集（T12，待开始）、CLI 全功能 UI 覆盖（T13，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T12 / T13 章节
+- 工作台与候选采集（T12，已实现）、CLI 全功能 UI 覆盖（T13，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T12 / T13 章节
 - 二期模型清单与待补验证样本：`.omo/evidence/pending-inputs.md`
