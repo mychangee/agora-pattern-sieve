@@ -574,6 +574,17 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
 - 用临时工作区加固定小夹具（合成图片、小 report、预置缺失/未知/sha 变化/目录不一致冲突），启动 `sieve triage serve`，用 `control-ui` 在真实浏览器走：筛选/搜索/分页、单张 G/B/U、备注、批量选择与 Shift 连选、全选当前筛选、批量标注、review→reject 与 keep→reject 移动、整批 undo、collect 预览/确认/撤销、冲突解决与忽略（含 409 重载提示）、scan job 启动/进度/取消/刷新恢复、只读移动拒绝、键盘 G/B/U/Z。
 - 每个场景保存截图 `.omo/evidence/t12-live-<scenario>.png`，并写 `.omo/evidence/t12-live-report.md`：场景、预期、实际、pass/fail、浏览器控制台报错、服务端日志摘要。本机缺浏览器或技能不可用时明确记录跳过原因，不伪造截图或结果。默认 pytest 仍不依赖浏览器与外网。
 
+### 8. 路径选择弹窗（UI 文件/目录浏览，T12 后续增强）
+
+- **范围**：当前工作台需要路径输入的位置全部增加“浏览”按钮，保留手输/粘贴。字段与模式：`scan-root` 选已存在目录；`scan-out` 选已存在目录或当前目录下新建子目录名；`scan-config` 选 `.toml` 文件（可清空）；`report-path` 选 `.json` 文件。CLI 参数不变；T13 的 scan / apply / prompt 等路径控件后续复用同一组件。
+- **原因**：浏览器拿不到服务端绝对路径，原生 `showDirectoryPicker`、`webkitdirectory` 与服务端 zenity/Tk 对话框分别存在无绝对路径、只能选文件、无桌面阻塞等问题。采用服务端受限目录浏览弹窗最贴合本地工作台与 `--allow-root` 边界。
+- **API**：新增 `GET /api/fs/list?path=<dir>&mode=dir|file|any&hidden=0|1`。返回 `{ok, root, path, parent, roots, entries: [{name, path, type: dir|file}], truncated}`。不提供新建目录或读取文件内容的 API；`scan-out` 新目录由 job 运行时创建。
+- **安全**：路径 `realpath` 后必须落在某个 `--allow-root` 内；越界返回 403 `path_not_allowed`；符号链接目标越界时跳过/拒绝；条目上限 2000，超出返回 `truncated`；需要现有认证，沿用 Bearer/cookie、Host 校验与 no-store；选中路径在 job/collect 提交时仍按现有白名单规则重新校验。
+- **UI**：每个字段旁“浏览”按钮；弹窗包含允许根快捷入口、面包屑、上一级（到根后禁用）、目录优先列表、选择当前目录/文件、隐藏文件开关、`scan-out` 新建子目录名。使用原生 `<dialog>` 或等价无障碍结构，支持 Tab/Enter/Escape，显示中文错误。记住上次浏览目录（localStorage，不存 token）。
+- **测试与验收**：API 测试覆盖认证、根内浏览、目录优先排序、根外与 `..` 穿越与符号链接逃逸拒绝、secret/隐藏过滤、截断、选中路径提交后仍受原有校验；页面脚本用 `node --check`。真实浏览器仍按第 7 项的环境条件执行或记录跳过。
+- **实施顺序**：后端列表函数与 API + 安全测试 → 弹窗组件并接入四个字段 → 文档与计划更新。预计半天。
+
+
 ## T13：CLI 全功能 UI 覆盖（已登记，待开始）
 
 - 目标：把现有与已规划的全部 CLI 功能搬进本地工作台 UI，做到“CLI 有的，UI 都能做”；CLI 与 UI 共享同一 service 层、参数 schema、默认值、状态文件与安全策略，不维护两套逻辑。T13 不新增 CLI 之外的功能。
