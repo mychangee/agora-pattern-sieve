@@ -1,0 +1,36 @@
+== models verify
+所有模型校验通过。
+== default pytest
+..........                                                               [100%]
+82 passed, 7 deselected in 8.27s
+== ml pytest
+.......                                                                  [100%]
+7 passed, 82 deselected in 5.86s
+== live scan 3 validation images with semantic enabled
+picked [('bad', 'sd-portrait_100451352582_2cf5e9c3.png'), ('review', 'sd-portrait_133230755850_1f3c6e6b.png'), ('good', 'sd-portrait_174100578325_4aee25e6.png')]
+扫描 3 张：reject 0，review 3，keep 0
+                各维度命中数                 
+┏━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━┳━━━━━━┳━━━━━━┓
+┃ 维度     ┃ code             ┃ 级别 ┃ 数量 ┃
+┡━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━╇━━━━━━╇━━━━━━┩
+│ layout   │ border_missing   │ warn │    1 │
+│ layout   │ center_weak      │ warn │    1 │
+│ layout   │ density_mismatch │ warn │    3 │
+│ palette  │ base_mismatch    │ warn │    2 │
+│ semantic │ aesthetic_low    │ info │    1 │
+└──────────┴──────────────────┴──────┴──────┘
+                       Top 可疑文件                        
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━┓
+┃ 文件                                  ┃ verdict ┃ flags ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━┩
+│ sd-portrait_100451352582_2cf5e9c3.png │ review  │     4 │
+│ sd-portrait_133230755850_1f3c6e6b.png │ review  │     2 │
+│ sd-portrait_174100578325_4aee25e6.png │ review  │     2 │
+└───────────────────────────────────────┴─────────┴───────┘
+报告：/tmp/opencode/t10-live3-out/report.json  
+/tmp/opencode/t10-live3-out/report.tsv  /tmp/opencode/t10-live3-out/review.html
+elapsed 5.34s maxrss 591840KB
+model_manifest_hash 721c048952cd5a06 images 3
+sd-portrait_100451352582_2cf5e9c3.png review {'clip_similarity': 0.23, 'clip_tokens': 46.0, 'clip_truncated': 0.0, 'aesthetic_score': 4.305, 'ocr_text_count': 0.0} [('aesthetic_low', 'info')]
+sd-portrait_133230755850_1f3c6e6b.png review {'clip_similarity': 0.281, 'clip_tokens': 48.0, 'clip_truncated': 0.0, 'aesthetic_score': 4.822, 'ocr_text_count': 0.0} []
+sd-portrait_174100578325_4aee25e6.png review {'clip_similarity': 0.258, 'clip_tokens': 51.0, 'clip_truncated': 0.0, 'aesthetic_score': 5.57, 'ocr_text_count': 0.0} []

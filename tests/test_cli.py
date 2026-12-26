@@ -162,6 +162,16 @@ def test_apply_drift_skips_changed_file(tmp_path: Path):
     assert not dest.exists()
 
 
+def test_scan_bad_semantic_model_exit_2(tmp_path: Path):
+    src = tmp_path / "images"
+    make_keep_png(src)
+    cfg = tmp_path / "semantic.toml"
+    cfg.write_text('[semantic]\nenabled = true\nclip_model = "does_not_exist"\n', encoding="utf-8")
+    proc = run_cli("scan", str(src), "-o", str(tmp_path / "out"), "--config", str(cfg))
+    assert proc.returncode == 2
+    assert "未知 CLIP 模型" in proc.stderr
+
+
 def test_apply_unknown_verdict_exit_2(tmp_path: Path):
     out = tmp_path / "report.json"
     out.write_text(json.dumps({"images": []}), encoding="utf-8")

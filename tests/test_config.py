@@ -9,8 +9,11 @@ from pattern_sieve.config import ConfigError, config_hash, load_config
 
 def test_default_config_has_all_dimensions_enabled():
     cfg = load_config()
-    assert set(cfg) == {"technical", "layout", "palette", "metadata", "duplicates"}
-    assert all(cfg[name]["enabled"] is True for name in cfg)
+    assert set(cfg) == {"technical", "layout", "palette", "metadata", "duplicates", "semantic"}
+    assert all(cfg[name]["enabled"] is True for name in cfg if name != "semantic")
+    assert cfg["semantic"]["enabled"] is False
+    assert cfg["semantic"]["ocr_enabled"] is True
+    assert cfg["semantic"]["clip_affects_verdict"] is False
 
 
 def test_override_changes_value_and_hash(tmp_path: Path):

@@ -22,14 +22,16 @@ src/pattern_sieve/
 ├── palette_names.py     # 命名色 → sRGB / CIELAB，anchors_for_phrase
 ├── imgutil.py           # 统一缩到短边 512 / RGB / luma 数组
 ├── config.py            # DEFAULT_CONFIG 合并、TOML 校验、config_hash
-├── pipeline.py          # 扫描 → 逐维度 measure → finish_batch → verdict
+├── models.py            # 模型 manifest、fetch/list/verify、缓存与哈希校验
+├── pipeline.py          # 扫描 → 逐维度 measure / measure_batch → finish_batch → verdict
 ├── dimensions/
 │   ├── __init__.py      # @register 注册表 + pkgutil 自动发现
 │   ├── technical.py
 │   ├── layout.py
 │   ├── palette.py
 │   ├── metadata.py
-│   └── duplicates.py
+│   ├── duplicates.py
+│   └── semantic.py      # 可选：CLIP 图文相似度、LAION 美学分、实验性 OCR（默认关）
 ├── report.py            # report.json / report.tsv / 自包含 review.html
 └── mover.py             # apply 计划、SHA-256 校验、shutil.move、mapping.tsv
 ```
@@ -37,9 +39,11 @@ src/pattern_sieve/
 ## 约定
 
 - 每个维度是独立模块，用 `@register("name")` 自动登记；`DEFAULT_CONFIG` 在各自类属性里，`sieve.toml` 只写覆盖。
-- `Dimension.measure(path, image, meta, config) -> DimensionResult` 处理单张图；需要跨图状态的维度（`duplicates`）实现 `finish_batch(records, config) -> dict[Path, list[Flag]]`。
+- `Dimension.measure(path, image, meta, config) -> DimensionResult` 处理单张图；可选 `measure_batch(items, config)` 钩子由 pipeline 按 `batch_size` 分组调用（`semantic` 使用）；需要跨图状态的维度（`duplicates`、`semantic` 百分位）实现 `finish_batch(records, config) -> dict[Path, list[Flag]]`。
 - 所有判定产出 `Flag(dimension, code, level, reason, evidence)`；证据用中文理由和实测值，不写空话。
-- 宽容口径：只有客观坏图 fail；构图 / 配色 / 重复 / 元数据都是 warn。`layout` 不产生 fail。
+- 宽容口径：只有客观坏图 fail；构图 / 配色 / 重复 / 元数据都是 warn。`layout` 不产生 fail。`Level` 还支持 `info`：只展示不改 verdict。
+- `semantic` 默认 `enabled=false`；开启后子开关 `clip_enabled=true / aesthetic_enabled=true / ocr_enabled=true`（OCR 实验性），全部 `*_affects_verdict=false`，flag 记 `info`。CLIP 相似度当前语料 AUC 0.554 只作诊断；美学 AUC 0.906 已校准；不要把这套模型当通用质量标注。
+- 模型文件只在 `sieve models fetch` 时下载；manifest 随包发布在 `src/pattern_sieve/model_manifest.json`，加载前校验 SHA-256 与 clip_family / embedding_dim；缺文件 / 哈希不符 / 缺依赖报中文错误退出 2。不要自动下载或把模型放进 git。
 - 图像指标统一缩到短边 512 再算，阈值跨尺寸一致。
 - 不在代码或测试里写死语料路径；真实语料只用于 `.omo/evidence/` 的校准记录。
 - 文件名一致性检查只看 `<style>_<seed>_<content_sha[:8]>.png`；PNG 的 `sha256` 字段不是文件字节哈希（生成器在写入文本块前算的），绝不拿它比对文件哈希。
@@ -48,14 +52,15 @@ src/pattern_sieve/
 ## 测试
 
 ```bash
-python3 -m pytest
+python3 -m pytest            # 82 默认测试，离线不依赖模型
+python3 -m pytest -m ml      # 7 个真实模型推理 / OCR 测试（需先 fetch 模型）
 ```
 
-夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 68 个测试。
+夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 89 个测试（82 默认 + 7 ml）。
 
 ## 计划与证据
 
 - 计划：`.omo/plans/pattern-sieve.md`
-- 校准：`.omo/evidence/calibration.md`
+- 校准：`.omo/evidence/calibration.md`、`.omo/evidence/t10-semantic-eval.md`、`.omo/evidence/ocr-experiment.md`
 - 调研：`.omo/evidence/baseline-survey.md`、`prompt-vocabulary.md`
 - 待补验证样本 / 二期模型：`.omo/evidence/pending-inputs.md`

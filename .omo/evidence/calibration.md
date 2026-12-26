@@ -91,3 +91,14 @@
 - 当前为宽容档：客观坏图 reject，其余全部 review。
 - review 比例偏高（82/97）主要来自 `density_mismatch`（56）与 `border_missing`（44）以及 `base_mismatch`（33）；这是语料中提示词与生成结果真实的偏离，如需减少 review 可在 `sieve.toml` 提高相应阈值。
 - 新增带人工好 / 坏标注的样本后，应优先复核 `sparse_coverage_warn`、`base_distance_warn`、`frame_strength_min` 三个阈值。
+
+
+## T10 semantic 维度（2026-12-26 实施）
+
+- 验证集：150 张二分类（good 65 / bad 85），11 张 `review` pending 排除；详见 `.omo/evidence/t10-semantic-eval.md`。
+- 选型（精度优先）：`clip_vit_b32_quantized` + LAION ViT-B/32 aesthetic linear head。B/32 fp32 美学 AUC 0.909 仅比 int8 0.906 高 0.003（≤ 0.01），按规则用更小模型；B/16 族美学头不配对且 CLIP 相似度更弱。
+- 美学分：AUC 0.906（CI 0.852–0.957），1024-only 0.878；good 中位 5.91，bad 4.20；默认阈值 4.5（good 2/65、bad 53/85 命中），`aesthetic_enabled=true`，flag 仍 `info`。
+- CLIP 图文相似度：`full` AUC 0.554，`stripped` 0.579，`structured` 0.478；默认 `full`，阈值 0.22（good 0/65、bad 6/85），仅作提示；已知不匹配样本 165507825670 = 0.283、172946423827 = 0.257，均不低于 good 中位 0.258，不能当质量判据。
+- OCR（实验）：161 张命中 2 张，疑似装饰图案误读；默认 `ocr_enabled=true`、置信度阈值 0.7，flag 记 `info`，详见 `.omo/evidence/ocr-experiment.md`。
+- semantic 总开关仍 `enabled=false`；全部子项 `*_affects_verdict=false`，开启后不改 verdict。实测 64 张 good 开启 semantic 后 verdict 保持 review 57 / keep 7 / reject 0，耗时 68.44s、峰值 RSS 615MB；161 张 CLIP 嵌入约 21.3 到 26.1s，OCR 约 143.4s。
+- 默认：`clip_enabled=true`、`aesthetic_enabled=true`、`ocr_enabled=true`、`clip_model=clip_vit_b32_quantized`、`clip_text_mode=full`、`clip_threshold=0.22`、`aesthetic_threshold=4.5`。
