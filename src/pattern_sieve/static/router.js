@@ -10,12 +10,12 @@ function saveFormState(name) {
     if (node.type === "file" || node.closest("[data-no-form-state]")) return;
     state[node.id] = node.type === "checkbox" ? node.checked : node.value;
   });
-  try { sessionStorage.setItem(`t13:form:${name}`, JSON.stringify(state)); } catch (err) { /* ignore */ }
+  try { sessionStorage.setItem(`t13:form:v2:${name}`, JSON.stringify(state)); } catch (err) { /* ignore */ }
 }
 
 function restoreFormState(name) {
   let state = null;
-  try { state = JSON.parse(sessionStorage.getItem(`t13:form:${name}`) || "null"); } catch (err) { state = null; }
+  try { state = JSON.parse(sessionStorage.getItem(`t13:form:v2:${name}`) || "null"); } catch (err) { state = null; }
   if (!state) return;
   for (const [id, value] of Object.entries(state)) {
     const node = document.getElementById(id);

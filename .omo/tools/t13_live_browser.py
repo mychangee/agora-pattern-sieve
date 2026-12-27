@@ -133,6 +133,8 @@ def main() -> int:
             shots.append(path.name)
             # config preview on scan page
             page.goto(f"http://127.0.0.1:{port}/app#/scan", wait_until="domcontentloaded")
+            page.evaluate("() => sessionStorage.setItem('t13:form:scan', JSON.stringify({ 'scan-out': 'sieve-out' }))")
+            page.reload(wait_until="domcontentloaded")
             expect(page.locator("#scan-out")).to_have_value("")
             page.locator("#scan-config-text").fill("[semantic]\nenabled = true\n")
             page.locator("#scan-preview-config").click()
