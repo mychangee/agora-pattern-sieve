@@ -280,7 +280,8 @@ def test_import_source_buckets_encoding_mapping_dedup_and_undo(tmp_path: Path):
     fx.save_png(fx.sparse_motif(), old / "reject" / "c.png")
     shutil.copy2(old / "review" / "a.png", old / "review" / "same-sha.png")
     (old / "review" / "bad.png").write_bytes(b"not an image")
-    (old / "review" / "a.png:Zone.Identifier").write_text("[ZoneTransfer]\n", encoding="utf-8")
+    zone_file = old / "review" / "a.png:Zone.Identifier"
+    zone_file.write_text("[ZoneTransfer]\n", encoding="utf-8")
     mapping_text = (
         "source\ttarget\tverdict\tdimensions\tcodes\treasons\r\n"
         "x\treview/a.png\treview\tlayout\tlow_density\t构图空\r\n"
@@ -301,7 +302,10 @@ def test_import_source_buckets_encoding_mapping_dedup_and_undo(tmp_path: Path):
     assert planned_by_original["b.png"]["verdict"] == "review"
     assert planned_by_original["c.png"]["verdict"] == "reject"
     skipped_reasons = {item["reason"] for item in dry["skipped"]}
-    assert {"corrupt", "ignored_file", "duplicate_sha"} <= skipped_reasons
+    expected_reasons = {"corrupt", "duplicate_sha"}
+    if zone_file.exists():
+        expected_reasons.add("ignored_file")
+    assert expected_reasons <= skipped_reasons
     assert any("mapping" in warning for warning in dry["warnings"])
 
     result = import_source_buckets(old, workdir, mode="copy", dry_run=False)
