@@ -195,6 +195,22 @@ class ScanCache:
 
         return _Lock()
 
+    def cleanup_if_due(self, interval_s: int = 300, force_after_stores: int = 50) -> int:
+        if not self.enabled or self.max_bytes <= 0 or not self.cache_dir.exists():
+            return 0
+        marker = self.cache_dir / ".last-cleanup"
+        try:
+            if self.stats.get("stores", 0) < force_after_stores and marker.is_file() and time.time() - marker.stat().st_mtime < interval_s:
+                return 0
+        except OSError:
+            pass
+        removed = self.cleanup()
+        try:
+            marker.write_text(str(int(time.time())), encoding="utf-8")
+        except OSError:
+            pass
+        return removed
+
     def cleanup(self) -> int:
         if not self.enabled or self.max_bytes <= 0 or not self.cache_dir.exists():
             return 0

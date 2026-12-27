@@ -86,7 +86,7 @@ class VerifyValidationRequest:
 
 
 
-def _write_import_variant_map(root_path: Path, variant_map: Path | None, variant_id: str | None, allow_roots: list[Path] | None) -> str:
+def _write_import_variant_map(root_path: Path, variant_map: Path | None, variant_id: str | None, allow_roots: list[Path] | None, row_names: set[str] | None = None) -> str:
     from .variant_tracking import load_variant_map, merge_variant_map, template_by_variant_id, variant_map_path
 
     store = TriageStore(root_path)
@@ -95,6 +95,8 @@ def _write_import_variant_map(root_path: Path, variant_map: Path | None, variant
     by_id = template_by_variant_id(templates)
     unique_ids = sorted(by_id)
     rows = store.load_labels().rows
+    if row_names is not None:
+        rows = [row for row in rows if row.get("filename", "") in row_names]
     entries = []
     for row in rows:
         selected_id = variant_id
@@ -143,7 +145,8 @@ def triage_import(root: Path, request: TriageImportRequest, *, allow_roots: list
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
     if request.yes:
-        mapping_path = _write_import_variant_map(root_path, request.variant_map, request.variant_id, allow_roots)
+        imported_names = {str(item.get("filename", "")) for item in result.get("items", []) if item.get("filename")}
+        mapping_path = _write_import_variant_map(root_path, request.variant_map, request.variant_id, allow_roots, imported_names or None)
         if mapping_path:
             result["variant_map"] = mapping_path
     return {"exit_code": 0, **result}
@@ -157,7 +160,11 @@ def triage_import_labels(root: Path, request: TriageImportLabelsRequest, *, allo
             result = TriageStore(root_path).import_labels(source, expected_revision=request.revision)
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
-    mapping_path = _write_import_variant_map(root_path, request.variant_map, request.variant_id, allow_roots)
+    from .labels import read_labels
+
+    source_table = read_labels(source)
+    imported_names = {row.get("filename", "") for row in source_table.rows if row.get("filename")}
+    mapping_path = _write_import_variant_map(root_path, request.variant_map, request.variant_id, allow_roots, imported_names or None)
     if mapping_path:
         result["variant_map"] = mapping_path
     return {"exit_code": 0, **result}

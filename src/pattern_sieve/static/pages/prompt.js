@@ -117,7 +117,7 @@ export default {
         const result = data.result;
         const labels = result.labels;
         const box = root.querySelector("#cmp-result");
-        box.replaceChildren(
+        const children = [
           el("div", { class: "muted", text: `before ${result.reports.before.total} 张，after ${result.reports.after.total} 张` }),
           labels && labels.before && labels.after
             ? table(["标签", "good", "bad", "good_rate", "CI"], [
@@ -125,8 +125,18 @@ export default {
                 ["after", labels.after.good, labels.after.bad, `${(labels.after.good_rate * 100).toFixed(1)}%`, `[${labels.after.wilson_low?.toFixed(3) ?? ""}, ${labels.after.wilson_high?.toFixed(3) ?? ""}]`],
               ])
             : el("div", { class: "muted", text: "未提供两边标签，仅比较报告指标" }),
-          artifactLinks(data.artifacts || []),
-        );
+        ];
+        if (labels) {
+          const rows = [];
+          for (const side of ["before", "after"]) {
+            for (const [variantId, row] of Object.entries((labels[side] && labels[side].variants) || {})) {
+              rows.push([side, variantId, row.good, row.bad, row.n, `${(row.good_rate * 100).toFixed(1)}%`, `[${row.wilson_low?.toFixed(3) ?? ""}, ${row.wilson_high?.toFixed(3) ?? ""}]`]);
+            }
+          }
+          if (rows.length) children.push(el("h3", { text: "Variant 分组" }), table(["side", "variant", "good", "bad", "n", "good_rate", "CI"], rows));
+        }
+        children.push(artifactLinks(data.artifacts || []));
+        box.replaceChildren(...children);
       } catch (error) { errorBox.textContent = formatError(error); }
     });
     return () => { if (unsubscribe) unsubscribe(); };

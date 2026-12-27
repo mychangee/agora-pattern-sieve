@@ -200,6 +200,8 @@ class JobManager:
         cache_path: Path | None = None
         if cache_dir:
             cache_path = self._resolve_allowed(Path(cache_dir), label="缓存目录")
+            if _is_within(cache_path, root_path) or (self.store.frozen and _is_within(cache_path, self.store.root.resolve())):
+                raise TriageError(f"缓存目录不能位于扫描源或冻结目录内部：{cache_dir}", code="path_not_allowed", status=403)
         with self._lock:
             if out is None:
                 job_id = uuid.uuid4().hex
@@ -574,7 +576,7 @@ class JobManager:
                 records = self.pipeline(root, cfg, **pipeline_kwargs)
             finally:
                 try:
-                    scan_cache.cleanup()
+                    scan_cache.cleanup_if_due()
                 except OSError:
                     pass
             if event.is_set():

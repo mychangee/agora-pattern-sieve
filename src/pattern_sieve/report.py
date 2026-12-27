@@ -191,6 +191,10 @@ def write_html(path: Path, records: list[ImageRecord], duplicate_clusters: list[
         ),
     )
     dimensions = sorted({f.dimension for r in records for result in r.results for f in result.flags})
+    cluster_by_member: dict[str, str] = {}
+    for cluster in (duplicate_clusters or []):
+        for member in cluster.get("members", []):
+            cluster_by_member[str(member)] = str(cluster.get("cluster_id", ""))
     cards = []
     for record in ordered:
         flags = [f for result in record.results for f in result.flags]
@@ -206,12 +210,14 @@ def write_html(path: Path, records: list[ImageRecord], duplicate_clusters: list[
             f'<b>{html.escape(f.dimension)}.{html.escape(f.code)}</b> {html.escape(f.reason)}</li>'
             for f in flags
         )
+        cluster_id = cluster_by_member.get(record.rel_path.as_posix(), "")
+        cluster_badge = f'<div class="cluster">{html.escape(cluster_id)}</div>' if cluster_id else ""
         cards.append(
-            f'<article class="card" data-verdict="{record.verdict}" data-dims="{";".join(dims)}">'
+            f'<article class="card" data-verdict="{record.verdict}" data-dims="{";".join(dims)}" data-cluster="{html.escape(cluster_id)}">'
             f'<div class="thumb">{img_html}</div>'
             f'<div class="meta"><div class="name" title="{html.escape(record.rel_path.as_posix())}">'
             f'{html.escape(record.rel_path.as_posix())}</div>'
-            f'<div class="verdict {record.verdict}">{record.verdict}</div>'
+            f'<div class="verdict {record.verdict}">{record.verdict}</div>{cluster_badge}'
             f'<ul class="flags">{flag_items}</ul></div></article>'
         )
     dim_options = "".join(f'<option value="{d}">{d}</option>' for d in dimensions)

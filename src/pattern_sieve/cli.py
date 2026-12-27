@@ -217,7 +217,10 @@ def apply_command(
         if undo is not None:
             if report is not None or dest is not None:
                 raise ServiceError("--undo 不能同时提供 report 或 --dest", code="validation_error")
-            result = apply_undo(ApplyUndoRequest(mapping=Path(undo), yes=yes, allow_unverified=allow_unverified, allow_partial=allow_partial))
+            result = apply_undo(
+                ApplyUndoRequest(mapping=Path(undo), yes=yes, allow_unverified=allow_unverified, allow_partial=allow_partial),
+                forbidden_roots=[Path.cwd() / "annotation" / "images"],
+            )
         else:
             request = ApplyRequest(report=Path(report) if report else None, dest=Path(dest) if dest else None, verdict=verdict, yes=yes)
             result = apply_report(request)

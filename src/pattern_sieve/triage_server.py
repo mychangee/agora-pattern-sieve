@@ -132,6 +132,38 @@ def _item_dict(row: dict[str, str], store: TriageStore, index: dict[str, dict[st
     }
 
 
+def _matches_filter(item: dict[str, Any], f: str) -> bool:
+    f = (f or "all").strip()
+    if f in ("", "all"):
+        return True
+    if f == "unlabeled":
+        return not item["label"]
+    if f == "pool":
+        return item["split"] == "pool"
+    if f == "baseline":
+        return item["split"].startswith("baseline")
+    if f == "has_note":
+        return bool(item["note"])
+    if f in ("keep", "review", "reject"):
+        return item["bucket"] == f or item["sieve_verdict"] == f
+    if f == "conflicts":
+        return bool(item["conflicts"])
+    prefix, _, value = f.partition(":")
+    if prefix == "flag":
+        return value in item["flags"]
+    if prefix == "source":
+        return item["source"] == value
+    if prefix == "split":
+        return item["split"] == value
+    if prefix == "sieve_verdict":
+        return item["sieve_verdict"] == value
+    if prefix == "bucket":
+        return item["bucket"] == value
+    if prefix == "conflict":
+        return value in item["conflicts"]
+    return True
+
+
 def _list_items(
     store: TriageStore,
     *,
@@ -139,6 +171,7 @@ def _list_items(
     conflicts: list[dict[str, Any]] | None = None,
     query: str = "",
     filter_name: str = "all",
+    filters: list[str] | None = None,
     sort: str = "filename",
     page: int = 1,
     page_size: int = 200,
@@ -160,30 +193,18 @@ def _list_items(
             or q in item["prompt"].lower()
         ]
     f = (filter_name or "all").strip()
-    if f == "unlabeled":
-        items = [item for item in items if not item["label"]]
-    elif f == "pool":
-        items = [item for item in items if item["split"] == "pool"]
-    elif f == "baseline":
-        items = [item for item in items if item["split"].startswith("baseline")]
-    elif f == "has_note":
-        items = [item for item in items if item["note"]]
-    elif f in ("keep", "review", "reject"):
-        items = [item for item in items if item["bucket"] == f or item["sieve_verdict"] == f]
-    elif f.startswith("flag:"):
-        code = f.split(":", 1)[1]
-        items = [item for item in items if code in item["flags"]]
-    elif f.startswith("source:"):
-        source = f.split(":", 1)[1]
-        items = [item for item in items if item["source"] == source]
-    elif f.startswith("split:"):
-        split = f.split(":", 1)[1]
-        items = [item for item in items if item["split"] == split]
-    elif f.startswith("sieve_verdict:"):
-        verdict = f.split(":", 1)[1]
-        items = [item for item in items if item["sieve_verdict"] == verdict]
-    elif f == "conflicts":
-        items = [item for item in items if item["conflicts"]]
+    if f and f != "all":
+        items = [item for item in items if _matches_filter(item, f)]
+    if filters:
+        groups: dict[str, list[str]] = {}
+        for raw in filters:
+            value = str(raw or "").strip()
+            if not value or value == "all":
+                continue
+            prefix = value.partition(":")[0] if ":" in value else "filter"
+            groups.setdefault(prefix, []).append(value)
+        for values in groups.values():
+            items = [item for item in items if any(_matches_filter(item, value) for value in values)]
     reverse = sort.startswith("-")
     key = sort.lstrip("-")
     sorters = {
@@ -656,6 +677,7 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                     conflicts=self.server.store.conflicts(),
                     query=(params.get("query") or [""])[0],
                     filter_name=(params.get("filter") or ["all"])[0],
+                    filters=params.get("filters") or [],
                     sort=(params.get("sort") or ["filename"])[0],
                     page=page,
                     page_size=page_size,

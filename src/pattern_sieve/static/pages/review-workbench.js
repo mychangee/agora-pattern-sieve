@@ -1,5 +1,5 @@
 import { api as rawApi, formatError } from "../api.js";
-import { esc } from "../dom.js";
+import { el, esc } from "../dom.js";
 
 const api = (path, options = {}) => rawApi(path, { ...options, silentConflict: true });
 
@@ -10,6 +10,7 @@ function panelTemplate() {
       <span id="state-info" class="muted"></span>
       <div class="tabs">
         <button type="button" data-tab="review" class="active">审阅标注</button>
+        <button type="button" data-tab="duplicates">重复簇</button>
         <button type="button" data-tab="conflicts">冲突</button>
       </div>
       <select id="mode">
@@ -43,9 +44,14 @@ function panelTemplate() {
         <label class="muted"><input id="overwrite-notes" type="checkbox"> 覆盖已有备注</label>
         <button id="apply-note" type="button">应用备注</button>
       </div>
+      <div class="row"><label class="field"><span>多选筛选（同组 OR，组间 AND）</span><select id="multi-filter" multiple size="4"></select></label></div>
       <div id="selection-errors" class="error"></div>
       <div id="items" class="grid" data-cli-option="filenames"></div>
       <div id="pager" class="row pager-row"></div>
+    </section>
+    <section id="panel-duplicates" class="panel">
+      <div class="row"><button id="dups-refresh" type="button">刷新重复簇</button></div>
+      <div id="dups-list" class="list conflict-list"></div>
     </section>
     <section id="panel-conflicts" class="panel" data-cli-command="triage conflicts" data-cli-option="action">
       <div class="row">
@@ -64,7 +70,7 @@ function panelTemplate() {
   `;
 }
 
-export function mountReviewWorkbench(root) {
+export function mountReviewWorkbench(root, initialParams = {}) {
   root.innerHTML = panelTemplate();
   let disposed = false;
   let revision = "";
@@ -127,6 +133,11 @@ export function mountReviewWorkbench(root) {
     }
   }
 
+  function selectedMultiFilters() {
+    const node = $("multi-filter");
+    return node ? Array.from(node.selectedOptions).map((option) => option.value) : [];
+  }
+
   async function loadItems() {
     const seq = ++loadSeq;
     await refreshState();
@@ -134,7 +145,9 @@ export function mountReviewWorkbench(root) {
     const filter = $("filter").value || "all";
     const q = $("query").value.trim();
     const sort = $("sort").value;
-    const data = await api(`/api/items?query=${encodeURIComponent(q)}&filter=${encodeURIComponent(filter)}&sort=${encodeURIComponent(sort)}&page=${page}&page_size=48`);
+    const params = new URLSearchParams({ query: q, filter, sort, page: String(page), page_size: "48" });
+    for (const value of selectedMultiFilters()) params.append("filters", value);
+    const data = await api(`/api/items?${params.toString()}`);
     if (disposed || seq !== loadSeq) return;
     revision = data.revision || revision;
     root.dataset.revision = revision;
@@ -376,6 +389,67 @@ export function mountReviewWorkbench(root) {
     }
   }
 
+  let duplicateClusters = [];
+  const duplicateRepresentatives = new Map();
+  function renderDuplicateClusters() {
+    const box = $("dups-list");
+    if (!box) return;
+    box.innerHTML = "";
+    if (!duplicateClusters.length) { box.textContent = "没有重复簇"; return; }
+    for (const cluster of duplicateClusters) {
+      const members = cluster.members || [];
+      const row = document.createElement("div");
+      row.className = "list-item";
+      const representative = duplicateRepresentatives.get(cluster.cluster_id) || cluster.representative || members[0] || "";
+      const title = `${cluster.cluster_id} | ${cluster.exact ? "精确重复" : "近重复"} | 代表：${representative}`;
+      const select = document.createElement("select");
+      for (const member of members) {
+        const option = document.createElement("option");
+        option.value = member;
+        option.textContent = member;
+        if (member === representative) option.selected = true;
+        select.appendChild(option);
+      }
+      select.onchange = () => {
+        duplicateRepresentatives.set(cluster.cluster_id, select.value);
+        renderDuplicateClusters();
+      };
+      const move = document.createElement("button");
+      move.type = "button";
+      move.className = "danger";
+      move.textContent = "其余成员移到 review";
+      move.onclick = async () => {
+        if (frozen) { toast("冻结目录禁止移动"); return; }
+        const others = members.filter((name) => name !== representative);
+        if (!others.length) return;
+        if (!confirm(`确认把 ${others.length} 张非代表成员移到 review？\n${cluster.cluster_id}`)) return;
+        try {
+          await api("/api/action", { method: "POST", body: JSON.stringify({ action: "move", filenames: others, to: "review", revision }) });
+          toast(`已移动 ${others.length} 张到 review`);
+          await loadItems();
+          await loadDuplicateClusters();
+        } catch (err) { alert(errText(err)); }
+      };
+      row.innerHTML = `<div><strong>${cluster.cluster_id}</strong> · ${cluster.exact ? "精确重复" : "近重复"}</div>`;
+      const controls = document.createElement("div");
+      controls.className = "row conflict-actions";
+      controls.append(el("span", { class: "muted", text: "代表图" }), select, move);
+      const list = document.createElement("div");
+      list.className = "muted";
+      list.textContent = members.join(", ");
+      row.append(controls, list);
+      box.appendChild(row);
+    }
+  }
+  async function loadDuplicateClusters() {
+    try {
+      const data = await api("/api/duplicates");
+      if (disposed) return;
+      duplicateClusters = data.clusters || [];
+      renderDuplicateClusters();
+    } catch (err) { alert(errText(err)); }
+  }
+
   async function loadConflicts() {
     try {
       const show = $("show-ignored").checked ? "1" : "0";
@@ -408,6 +482,7 @@ export function mountReviewWorkbench(root) {
       root.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
       $("panel-" + tab.dataset.tab).classList.add("active");
       if (tab.dataset.tab === "conflicts") await loadConflicts();
+      if (tab.dataset.tab === "duplicates") await loadDuplicateClusters();
       return;
     }
     const bulk = target.closest("[data-bulk]");
@@ -504,6 +579,14 @@ export function mountReviewWorkbench(root) {
 
   $("reload").onclick = () => loadItems().catch((err) => showSelectionError(err));
   $("filter").onchange = () => { page = 1; loadItems().catch((err) => showSelectionError(err)); };
+  $("multi-filter").onchange = () => {
+    const values = selectedMultiFilters();
+    try { sessionStorage.setItem("sieveReviewFilters", JSON.stringify(values)); } catch (err) { /* ignore */ }
+    const nextHash = values.length ? `#/review?filters=${encodeURIComponent(JSON.stringify(values))}` : "#/review";
+    if (location.hash !== nextHash) history.replaceState(null, "", nextHash);
+    page = 1;
+    loadItems().catch((err) => showSelectionError(err));
+  };
   $("query").onkeydown = (event) => { if (event.key === "Enter") { page = 1; loadItems().catch((err) => showSelectionError(err)); } };
   $("undo").onclick = undoAction;
   $("select-filtered").onclick = selectFiltered;
@@ -518,6 +601,7 @@ export function mountReviewWorkbench(root) {
   $("apply-note").onclick = bulkNote;
   $("conflicts-btn").onclick = loadConflicts;
   $("show-ignored").onchange = loadConflicts;
+  $("dups-refresh").onclick = loadDuplicateClusters;
   $("lightbox-close").onclick = closeLightbox;
   $("lightbox-prev").onclick = () => showLightbox(lightboxIndex - 1);
   $("lightbox-next").onclick = () => showLightbox(lightboxIndex + 1);
@@ -530,6 +614,30 @@ export function mountReviewWorkbench(root) {
     if (disposed) return;
     const filter = $("filter");
     const existing = new Set(Array.from(filter.options).map((option) => option.value));
+    const multi = $("multi-filter");
+    const existingMulti = new Set(Array.from(multi.options).map((option) => option.value));
+    const multiValues = [];
+    for (const code of data.flags || []) multiValues.push(`flag:${code}`);
+    for (const verdict of data.verdicts || []) multiValues.push(`sieve_verdict:${verdict}`);
+    for (const source of data.sources || []) multiValues.push(`source:${source}`);
+    for (const split of data.splits || []) multiValues.push(`split:${split}`);
+    for (const bucket of data.buckets || []) multiValues.push(`bucket:${bucket}`);
+    for (const conflict of data.conflicts || []) multiValues.push(`conflict:${conflict}`);
+    for (const value of multiValues) {
+      if (existingMulti.has(value)) continue;
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      multi.appendChild(option);
+      existingMulti.add(value);
+    }
+    let desired = [];
+    try { desired = JSON.parse(initialParams.filters || sessionStorage.getItem("sieveReviewFilters") || "[]"); } catch (err) { desired = []; }
+    if (Array.isArray(desired) && desired.length) {
+      for (const option of multi.options) option.selected = desired.includes(option.value);
+      page = 1;
+      loadItems().catch((err) => showSelectionError(err));
+    }
     for (const code of data.flags || []) {
       const value = `flag:${code}`;
       if (!existing.has(value)) {
@@ -556,6 +664,16 @@ export function mountReviewWorkbench(root) {
         const option = document.createElement("option");
         option.value = value;
         option.textContent = `split:${split}`;
+        filter.appendChild(option);
+        existing.add(value);
+      }
+    }
+    for (const verdict of data.verdicts || []) {
+      const value = `sieve_verdict:${verdict}`;
+      if (!existing.has(value)) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = `sieve_verdict:${verdict}`;
         filter.appendChild(option);
         existing.add(value);
       }

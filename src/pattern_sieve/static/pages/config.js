@@ -1,5 +1,5 @@
 import { api, formatError } from "../api.js";
-import { el, textValue, table } from "../dom.js";
+import { el, textValue, table, boolValue } from "../dom.js";
 import { openPicker } from "../picker.js";
 import { artifactLinks } from "../artifacts.js";
 
@@ -94,7 +94,12 @@ export default {
       const resultBox = root.querySelector("#doctor-result");
       errorBox.textContent = "";
       try {
-        const data = await api("/api/doctor");
+        const query = new URLSearchParams();
+        if (textValue("doctor-root")) query.set("root", textValue("doctor-root"));
+        if (textValue("doctor-config")) query.set("config", textValue("doctor-config"));
+        if (boolValue("doctor-strict")) query.set("strict", "1");
+        const suffix = query.toString() ? `?${query.toString()}` : "";
+        const data = await api(`/api/doctor${suffix}`);
         resultBox.replaceChildren(
           el("div", { class: "muted", text: `状态：${data.status}，退出码：${data.exit_code}` }),
           table(["检查", "状态", "说明", "建议"], (data.checks || []).map((item) => [item.name, item.status, item.message, item.suggestion || ""])),

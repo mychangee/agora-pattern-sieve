@@ -9,7 +9,7 @@ function pickerButtons(root) {
 
 export default {
   title: "审阅与标注",
-  render(root) {
+  render(root, params = {}) {
     root.innerHTML = `
       <div class="row" role="tablist">
         <button type="button" class="primary" data-review-view="workbench">审阅工作台</button>
@@ -127,7 +127,7 @@ export default {
       </section>
       </div>`;
     pickerButtons(root);
-    const cleanupWorkbench = mountReviewWorkbench(root.querySelector("#review-workbench"));
+    const cleanupWorkbench = mountReviewWorkbench(root.querySelector("#review-workbench"), params);
     root.querySelectorAll("[data-review-view]").forEach((button) => button.addEventListener("click", () => {
       const showWorkbench = button.dataset.reviewView === "workbench";
       root.querySelector("#review-workbench").hidden = !showWorkbench;

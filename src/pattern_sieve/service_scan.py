@@ -94,6 +94,17 @@ def run_scan(
             if out == protected or protected in out.parents:
                 raise ServiceError(f"输出目录不能位于冻结目录内部：{request.out}", code="path_not_allowed")
     cache_dir = ensure_within(request.cache_dir, allow_roots, label="缓存目录") if (request.cache_dir and allow_roots is not None) else request.cache_dir
+    if cache_dir is not None:
+        cache_resolved = Path(cache_dir).expanduser().resolve()
+        if cache_resolved == root or root in cache_resolved.parents:
+            raise ServiceError(f"缓存目录不能位于被扫描目录内部：{cache_dir}", code="path_not_allowed")
+        protected = [Path(p).resolve() for p in (protected_roots or [])]
+        cwd_annotation = Path.cwd().resolve() / "annotation"
+        if cwd_annotation.is_dir():
+            protected.append(cwd_annotation)
+        if any(cache_resolved == p or p in cache_resolved.parents for p in protected):
+            raise ServiceError(f"缓存目录不能位于冻结目录内部：{cache_dir}", code="path_not_allowed")
+        cache_dir = cache_resolved
     scan_cache = ScanCache(
         cfg,
         enabled=not request.no_cache,
@@ -156,7 +167,7 @@ def run_scan(
         }
     finally:
         try:
-            scan_cache.cleanup()
+            scan_cache.cleanup_if_due()
         except OSError:
             pass
         if lock_ctx:
