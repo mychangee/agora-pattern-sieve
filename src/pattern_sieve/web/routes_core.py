@@ -28,7 +28,26 @@ def app_shell(ctx: WebContext) -> WebResponse:
     if not index.is_file():
         raise ServiceError("静态页面缺失", code="not_found")
     text = index.read_text(encoding="utf-8").replace("__CSRF_TOKEN__", html_escape(ctx.server.token))
-    return WebResponse(body=text.encode("utf-8"), content_type="text/html; charset=utf-8")
+    return WebResponse(
+        body=text.encode("utf-8"),
+        content_type="text/html; charset=utf-8",
+        headers={"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'"},
+    )
+
+
+@route("GET", "/review", name="legacy-workbench")
+def review_workbench(ctx: WebContext) -> WebResponse:
+    page = STATIC_DIR / "workbench.html"
+    if not page.is_file():
+        raise ServiceError("审阅工作台页面缺失", code="not_found")
+    text = page.read_text(encoding="utf-8").replace("__CSRF_TOKEN__", html_escape(ctx.server.token))
+    return WebResponse(
+        body=text.encode("utf-8"),
+        content_type="text/html; charset=utf-8",
+        headers={
+            "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'self'"
+        },
+    )
 
 
 @route("GET", "/static/{rest}", name="static-file")
@@ -43,7 +62,11 @@ def static_file(ctx: WebContext) -> WebResponse:
     if not path.is_file() or path.name.startswith("."):
         raise ServiceError("静态文件不存在", code="not_found")
     content_type = CONTENT_TYPES.get(path.suffix.lower(), "application/octet-stream")
-    return WebResponse(body=path.read_bytes(), content_type=content_type)
+    return WebResponse(
+        body=path.read_bytes(),
+        content_type=content_type,
+        headers={"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'"},
+    )
 
 
 def _about_payload(server) -> dict:
@@ -56,7 +79,6 @@ def _about_payload(server) -> dict:
         "model_manifest_hash": manifest_hash(),
         "allowed_roots": [str(path) for path in server.allow_roots],
         "commands": command_schema_summary(),
-        "schemas": command_schema_summary(),
         "frozen": server.store.frozen,
         "root": str(server.store.root.resolve()),
     }

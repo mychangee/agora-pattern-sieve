@@ -27,7 +27,7 @@ from .triage import (
 )
 from .triage_jobs import JobManager
 from .web import WebContext, dispatch_route
-from .workspace import ArtifactRegistry
+from .workspace import ArtifactRegistry, OperationLock
 
 BASE_HEADERS = {
     "Cache-Control": "no-store",
@@ -432,8 +432,10 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         for key, value in BASE_HEADERS.items():
             self.send_header(key, value)
-        self.send_header("Content-Security-Policy", _csp_header(csp_nonce))
-        for key, value in (extra or {}).items():
+        extra_headers = extra or {}
+        if "Content-Security-Policy" not in extra_headers:
+            self.send_header("Content-Security-Policy", _csp_header(csp_nonce))
+        for key, value in extra_headers.items():
             self.send_header(key, value)
         self.end_headers()
         if status == 304 or not body:
@@ -724,118 +726,134 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
             if dispatch_route(WebContext(self.server, self, "POST", path, urllib.parse.parse_qs(parsed.query), {}, payload)):
                 return
             store = self.server.store
-            if path == "/api/action":
-                action = payload.get("action")
-                filenames = payload.get("filenames") or []
-                if not isinstance(filenames, list) or not all(isinstance(x, str) for x in filenames):
-                    raise TriageError("filenames 必须是字符串数组", code="invalid_request")
-                expected = payload.get("revision")
-                if action == "label":
-                    result = store.label_items(
-                        filenames,
-                        payload.get("label", ""),
-                        note=payload.get("note"),
-                        expected_revision=expected,
-                        overwrite_notes=bool(payload.get("overwrite_notes")),
+            lock_ctx = None
+            mutation_paths = {"/api/action", "/api/undo", "/api/conflicts/resolve"}
+            if path in mutation_paths or path.startswith("/api/collect/"):
+                lock_store = self._collect_store(payload) if path.startswith("/api/collect/") else store
+                lock_ctx = OperationLock(lock_store.root, mode="exclusive", blocking=False)
+                lock_ctx.__enter__()
+            try:
+                store = self.server.store
+                if path == "/api/action":
+                    action = payload.get("action")
+                    filenames = payload.get("filenames") or []
+                    if not isinstance(filenames, list) or not all(isinstance(x, str) for x in filenames):
+                        raise TriageError("filenames 必须是字符串数组", code="invalid_request")
+                    expected = payload.get("revision")
+                    if action == "label":
+                        result = store.label_items(
+                            filenames,
+                            payload.get("label", ""),
+                            note=payload.get("note"),
+                            expected_revision=expected,
+                            overwrite_notes=bool(payload.get("overwrite_notes")),
+                        )
+                    elif action == "note":
+                        result = store.label_items(
+                            filenames,
+                            None,
+                            note=str(payload.get("note", "")),
+                            expected_revision=expected,
+                            overwrite_notes=bool(payload.get("overwrite_notes")),
+                        )
+                    elif action in ("move", "label_and_move"):
+                        to = payload.get("to")
+                        if to not in ("keep", "review", "reject"):
+                            raise TriageError(f"未知目标桶：{to}", code="invalid_bucket")
+                        result = store.move_items(
+                            filenames,
+                            to,
+                            label_mode=action,
+                            expected_revision=expected,
+                        )
+                    else:
+                        raise TriageError(f"未知 action：{action}", code="invalid_action")
+                    self._json(200, {"ok": True, "result": result})
+                    return
+                if path == "/api/undo":
+                    result = store.undo_last(payload.get("action_id"))
+                    self._json(200, {"ok": True, "result": result})
+                    return
+                if path == "/api/conflicts/resolve":
+                    if not payload.get("confirm"):
+                        raise TriageError("解决冲突需要 confirm=true", code="confirmation_required")
+                    result = store.resolve_conflict(
+                        str(payload.get("conflict_id", "")),
+                        str(payload.get("resolution", "")),
+                        expected_revision=payload.get("revision"),
+                        dry_run=False,
                     )
-                elif action == "note":
-                    result = store.label_items(
-                        filenames,
-                        None,
-                        note=str(payload.get("note", "")),
-                        expected_revision=expected,
-                        overwrite_notes=bool(payload.get("overwrite_notes")),
+                    self._json(200, {"ok": True, "result": result})
+                    return
+                if path == "/api/collect/preview":
+                    collect_store = self._collect_store(payload)
+                    report = self._validate_collect_report(payload.get("report"), collect_store)
+                    result = collect_candidates(
+                        collect_store,
+                        report,
+                        count=int(payload.get("count", 30)),
+                        strategy=str(payload.get("strategy", "boundary")),
+                        seed=int(payload.get("seed", 42)),
+                        max_per_prompt=int(payload.get("max_per_prompt", 2)),
+                        min_per_verdict=int(payload.get("min_per_verdict", 2)),
+                        max_bytes=payload.get("max_bytes"),
+                        dry_run=True,
                     )
-                elif action in ("move", "label_and_move"):
-                    to = payload.get("to")
-                    if to not in ("keep", "review", "reject"):
-                        raise TriageError(f"未知目标桶：{to}", code="invalid_bucket")
-                    result = store.move_items(
-                        filenames,
-                        to,
-                        label_mode=action,
-                        expected_revision=expected,
+                    self._json(200, {"ok": True, "result": result})
+                    return
+                if path == "/api/collect/commit":
+                    if not payload.get("yes"):
+                        raise TriageError("collect commit 需要 yes=true 确认", code="confirmation_required")
+                    collect_store = self._collect_store(payload)
+                    report = self._validate_collect_report(payload.get("report"), collect_store)
+                    result = collect_commit(
+                        collect_store,
+                        report,
+                        count=int(payload.get("count", 30)),
+                        strategy=str(payload.get("strategy", "boundary")),
+                        seed=int(payload.get("seed", 42)),
+                        max_per_prompt=int(payload.get("max_per_prompt", 2)),
+                        min_per_verdict=int(payload.get("min_per_verdict", 2)),
+                        max_bytes=payload.get("max_bytes"),
+                        dry_run=False,
                     )
-                else:
-                    raise TriageError(f"未知 action：{action}", code="invalid_action")
-                self._json(200, {"ok": True, "result": result})
-                return
-            if path == "/api/undo":
-                result = store.undo_last(payload.get("action_id"))
-                self._json(200, {"ok": True, "result": result})
-                return
-            if path == "/api/conflicts/resolve":
-                if not payload.get("confirm"):
-                    raise TriageError("解决冲突需要 confirm=true", code="confirmation_required")
-                result = store.resolve_conflict(
-                    str(payload.get("conflict_id", "")),
-                    str(payload.get("resolution", "")),
-                    expected_revision=payload.get("revision"),
-                    dry_run=False,
-                )
-                self._json(200, {"ok": True, "result": result})
-                return
-            if path == "/api/collect/preview":
-                collect_store = self._collect_store(payload)
-                report = self._validate_collect_report(payload.get("report"), collect_store)
-                result = collect_candidates(
-                    collect_store,
-                    report,
-                    count=int(payload.get("count", 30)),
-                    strategy=str(payload.get("strategy", "boundary")),
-                    seed=int(payload.get("seed", 42)),
-                    max_per_prompt=int(payload.get("max_per_prompt", 2)),
-                    min_per_verdict=int(payload.get("min_per_verdict", 2)),
-                    max_bytes=payload.get("max_bytes"),
-                    dry_run=True,
-                )
-                self._json(200, {"ok": True, "result": result})
-                return
-            if path == "/api/collect/commit":
-                if not payload.get("yes"):
-                    raise TriageError("collect commit 需要 yes=true 确认", code="confirmation_required")
-                collect_store = self._collect_store(payload)
-                report = self._validate_collect_report(payload.get("report"), collect_store)
-                result = collect_commit(
-                    collect_store,
-                    report,
-                    count=int(payload.get("count", 30)),
-                    strategy=str(payload.get("strategy", "boundary")),
-                    seed=int(payload.get("seed", 42)),
-                    max_per_prompt=int(payload.get("max_per_prompt", 2)),
-                    min_per_verdict=int(payload.get("min_per_verdict", 2)),
-                    max_bytes=payload.get("max_bytes"),
-                    dry_run=False,
-                )
-                self._json(200, {"ok": True, "result": result})
-                return
-            if path == "/api/collect/undo":
-                if not payload.get("yes"):
-                    raise TriageError("collect undo 需要 yes=true 确认", code="confirmation_required")
-                collect_store = self._collect_store(payload)
-                result = collect_undo(collect_store, str(payload.get("batch", "")), yes=True)
-                self._json(200, {"ok": True, "result": result})
-                return
-            if path == "/api/jobs/scan":
-                try:
-                    job = self.server.jobs.submit_scan(
-                        payload.get("root", ""),
-                        out=payload.get("out") or None,
-                        config=payload.get("config") or None,
-                        overwrite_out=bool(payload.get("overwrite_out")),
-                        only_failed=bool(payload.get("only_failed")),
-                        quiet=bool(payload.get("quiet")),
-                    )
-                except ValueError as exc:
-                    raise TriageError(f"任务参数非法：{exc}", code="invalid_request") from exc
-                self._json(200, {"ok": True, "job": job})
-                return
-            if path.startswith("/api/jobs/") and path.endswith("/cancel"):
-                job_id = path[len("/api/jobs/") : -len("/cancel")]
-                job = self.server.jobs.cancel(job_id)
-                self._json(200, {"ok": True, "job": job})
-                return
-            raise NotFoundError(f"未知路径：{path}", code="not_found")
+                    subset = result.get("report_subset")
+                    if subset and Path(subset).is_file():
+                        result["artifacts"] = self.server.artifacts.register_files(
+                            [subset], kind="collect-report", command="collect"
+                        )
+                    self._json(200, {"ok": True, "result": result})
+                    return
+                if path == "/api/collect/undo":
+                    if not payload.get("yes"):
+                        raise TriageError("collect undo 需要 yes=true 确认", code="confirmation_required")
+                    collect_store = self._collect_store(payload)
+                    result = collect_undo(collect_store, str(payload.get("batch", "")), yes=True)
+                    self._json(200, {"ok": True, "result": result})
+                    return
+                if path == "/api/jobs/scan":
+                    try:
+                        job = self.server.jobs.submit_scan(
+                            payload.get("root", ""),
+                            out=payload.get("out") or None,
+                            config=payload.get("config") or None,
+                            overwrite_out=bool(payload.get("overwrite_out")),
+                            only_failed=bool(payload.get("only_failed")),
+                            quiet=bool(payload.get("quiet")),
+                        )
+                    except ValueError as exc:
+                        raise TriageError(f"任务参数非法：{exc}", code="invalid_request") from exc
+                    self._json(200, {"ok": True, "job": job})
+                    return
+                if path.startswith("/api/jobs/") and path.endswith("/cancel"):
+                    job_id = path[len("/api/jobs/") : -len("/cancel")]
+                    job = self.server.jobs.cancel(job_id)
+                    self._json(200, {"ok": True, "job": job})
+                    return
+                raise NotFoundError(f"未知路径：{path}", code="not_found")
+            finally:
+                if lock_ctx is not None:
+                    lock_ctx.__exit__(None, None, None)
         except Exception as exc:  # noqa: BLE001
             self._error(exc)
 

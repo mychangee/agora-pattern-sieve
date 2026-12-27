@@ -7,6 +7,8 @@ from typing import Any
 from .errors import ServiceError
 from .prompt_analysis import atomic_write_text
 from .service_common import ensure_within, opt
+from .workspace import OperationLock
+
 from .triage import (
     LABEL_COLUMNS,
     TriageError,
@@ -86,11 +88,13 @@ def triage_import(root: Path, request: TriageImportRequest, *, allow_roots: list
         root_path = ensure_within(root, allow_roots, label="工作区")
         if request.source_buckets is not None:
             source = ensure_within(request.source_buckets, allow_roots, label="旧桶目录")
-            result = import_source_buckets(source, root_path, mode="move" if request.move else "copy", dry_run=not request.yes, latest=request.latest)
+            with OperationLock(root_path, mode="exclusive", blocking=False):
+                result = import_source_buckets(source, root_path, mode="move" if request.move else "copy", dry_run=not request.yes, latest=request.latest)
         else:
             assert request.report is not None
             report = ensure_within(request.report, allow_roots, label="报告路径")
-            result = import_report_to_triage(report, root_path, mode="move" if request.move else "copy", dry_run=not request.yes)
+            with OperationLock(root_path, mode="exclusive", blocking=False):
+                result = import_report_to_triage(report, root_path, mode="move" if request.move else "copy", dry_run=not request.yes)
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
     return {"exit_code": 0, **result}
@@ -100,43 +104,74 @@ def triage_import_labels(root: Path, request: TriageImportLabelsRequest, *, allo
     try:
         root_path = ensure_within(root, allow_roots, label="工作区")
         source = ensure_within(request.source, allow_roots, label="标签文件")
-        result = TriageStore(root_path).import_labels(source, expected_revision=request.revision)
+        with OperationLock(root_path, mode="exclusive", blocking=False):
+            result = TriageStore(root_path).import_labels(source, expected_revision=request.revision)
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
     return {"exit_code": 0, **result}
 
 
-def export_labels(root: Path, request: ExportLabelsRequest, *, allow_roots: list[Path] | None) -> dict[str, Any]:
+def export_labels(
+    root: Path,
+    request: ExportLabelsRequest,
+    *,
+    allow_roots: list[Path] | None,
+    artifacts=None,
+    register_artifacts: bool = False,
+) -> dict[str, Any]:
     try:
         root_path = ensure_within(root, allow_roots, label="工作区")
-        text = TriageStore(root_path).export_labels_text(bom=request.bom)
-        out_path = None
-        if request.out is not None:
-            out_path = ensure_within(request.out, allow_roots, label="输出路径")
-            if out_path.exists() and not out_path.is_file():
-                raise ServiceError("输出路径不是文件", code="invalid_path")
-            atomic_write_text(out_path, text)
-        return {"exit_code": 0, "text": text, "out": str(out_path) if out_path else None}
+        with OperationLock(root_path, mode="shared", blocking=False):
+            store = TriageStore(root_path)
+            text = store.export_labels_text(bom=request.bom)
+            out_path = None
+            if request.out is not None:
+                out_path = ensure_within(request.out, allow_roots, label="输出路径")
+                if out_path.exists() and not out_path.is_file():
+                    raise ServiceError("输出路径不是文件", code="invalid_path")
+                atomic_write_text(out_path, text)
+        registered = []
+        if register_artifacts and artifacts is not None and out_path is not None:
+            registered = artifacts.register_files([out_path], kind="labels-export", command="export-labels")
+        return {"exit_code": 0, "text": text, "out": str(out_path) if out_path else None, "artifacts": registered}
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
 
 
-def export_validation_service(root: Path, request: ExportValidationRequest, *, allow_roots: list[Path] | None) -> dict[str, Any]:
+def export_validation_service(
+    root: Path,
+    request: ExportValidationRequest,
+    *,
+    allow_roots: list[Path] | None,
+    artifacts=None,
+    register_artifacts: bool = False,
+) -> dict[str, Any]:
     try:
         root_path = ensure_within(root, allow_roots, label="annotation 目录")
         labels = ensure_within(request.labels, allow_roots, label="标签文件") if request.labels else None
-        result = export_validation(
-            root_path,
-            request.name,
-            labels_path=labels,
-            splits=request.splits,
-            require_binary=request.require_binary,
-            copy_images=request.copy_images,
-            dry_run=not request.yes,
-        )
+        with OperationLock(root_path, mode="exclusive" if request.yes else "shared", blocking=False):
+            result = export_validation(
+                root_path,
+                request.name,
+                labels_path=labels,
+                splits=request.splits,
+                require_binary=request.require_binary,
+                copy_images=request.copy_images,
+                dry_run=not request.yes,
+            )
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
-    return {"exit_code": 0, **result}
+    registered = []
+    if register_artifacts and artifacts is not None and request.yes:
+        version_dir = Path(result["version_dir"])
+        candidates = [
+            version_dir / "manifest.json",
+            version_dir / "labels.tsv",
+            version_dir / "README.md",
+            Path(result.get("index", root_path / "versions" / "index.tsv")),
+        ]
+        registered = artifacts.register_files(candidates, kind="validation-version", command="export-validation")
+    return {"exit_code": 0, **result, "artifacts": registered}
 
 
 def verify_validation_service(request: VerifyValidationRequest, *, allow_roots: list[Path] | None) -> dict[str, Any]:
@@ -151,7 +186,8 @@ def verify_validation_service(request: VerifyValidationRequest, *, allow_roots: 
 def migrate_annotation_service(root: Path, request: MigrateRequest, *, allow_roots: list[Path] | None) -> dict[str, Any]:
     try:
         root_path = ensure_within(root, allow_roots, label="annotation 目录")
-        result = TriageStore(root_path).migrate_annotation(dry_run=not request.yes)
+        with OperationLock(root_path, mode="exclusive" if request.yes else "shared", blocking=False):
+            result = TriageStore(root_path).migrate_annotation(dry_run=not request.yes)
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
     return {"exit_code": 0, **result}
@@ -164,22 +200,23 @@ def move_service(root: Path, request: TriageMoveRequest, *, allow_roots: list[Pa
         names = list(dict.fromkeys(request.filenames))
         if not names:
             raise ServiceError("至少需要一个文件名", code="empty_selection")
-        if not request.yes:
-            table = store.load_labels()
-            rows = {row["filename"]: row for row in table.rows}
-            planned = []
-            for name in names:
-                if name not in rows:
-                    raise ServiceError(f"标签表中不存在：{name}", code="unknown_file")
-                image = store.find_image(name, rows[name].get("location", ""))
-                planned.append({"filename": name, "bucket": store.bucket_of(image) if image else "", "to": request.to, "label": rows[name].get("label", "")})
-            return {"exit_code": 0, "dry_run": True, "planned": planned, "mode": "label_and_move" if request.with_label else "move"}
-        result = store.move_items(
-            names,
-            request.to,
-            label_mode="label_and_move" if request.with_label else "move",
-            expected_revision=request.revision,
-        )
+        with OperationLock(root_path, mode="exclusive" if request.yes else "shared", blocking=False):
+            if not request.yes:
+                table = store.load_labels()
+                rows = {row["filename"]: row for row in table.rows}
+                planned = []
+                for name in names:
+                    if name not in rows:
+                        raise ServiceError(f"标签表中不存在：{name}", code="unknown_file")
+                    image = store.find_image(name, rows[name].get("location", ""))
+                    planned.append({"filename": name, "bucket": store.bucket_of(image) if image else "", "to": request.to, "label": rows[name].get("label", "")})
+                return {"exit_code": 0, "dry_run": True, "planned": planned, "mode": "label_and_move" if request.with_label else "move"}
+            result = store.move_items(
+                names,
+                request.to,
+                label_mode="label_and_move" if request.with_label else "move",
+                expected_revision=request.revision,
+            )
         return {"exit_code": 0, "dry_run": False, "result": result}
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
@@ -188,7 +225,8 @@ def move_service(root: Path, request: TriageMoveRequest, *, allow_roots: list[Pa
 def undo_service(root: Path, *, action_id: str | None, allow_roots: list[Path] | None) -> dict[str, Any]:
     try:
         root_path = ensure_within(root, allow_roots, label="工作区")
-        result = TriageStore(root_path).undo_last(action_id)
+        with OperationLock(root_path, mode="exclusive", blocking=False):
+            result = TriageStore(root_path).undo_last(action_id)
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
     return {"exit_code": 0, "result": result.get("result", {}), "action": result}
@@ -230,10 +268,14 @@ class CollectRequest:
     yes: bool = opt(False, cli="--yes", help="真正复制/撤销；默认 dry-run。", danger=True)
 
 
-def collect_service(request: CollectRequest, *, allow_roots: list[Path] | None) -> dict[str, Any]:
+def collect_service(request: CollectRequest, *, allow_roots: list[Path] | None, lock: bool = True) -> dict[str, Any]:
+    lock_ctx = None
     try:
         to = ensure_within(request.to, allow_roots, label="annotation 目录")
         store = TriageStore(to)
+        if lock:
+            lock_ctx = OperationLock(to, mode="exclusive" if request.yes else "shared", blocking=False)
+            lock_ctx.__enter__()
         if request.undo:
             if not request.batch:
                 raise ServiceError("--undo 需要 --batch", code="validation_error", field_errors={"batch": ["必填字段"]})
@@ -255,4 +297,7 @@ def collect_service(request: CollectRequest, *, allow_roots: list[Path] | None) 
             )
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
+    finally:
+        if lock_ctx is not None:
+            lock_ctx.__exit__(None, None, None)
     return {"exit_code": 0, **result}

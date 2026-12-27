@@ -2,6 +2,7 @@ import { api, formatError } from "../api.js";
 import { el, textValue, table, boolValue } from "../dom.js";
 import { openPicker } from "../picker.js";
 import { artifactLinks } from "../artifacts.js";
+import { jobTracker, renderJobBox } from "../jobs.js";
 
 export default {
   title: "归档搬运",
@@ -23,6 +24,7 @@ export default {
         <div id="apply-summary"></div>
         <div id="apply-moves"></div>
         <div id="apply-result"></div>
+        <div id="apply-job" class="card"></div>
       </section>`;
     root.querySelectorAll("[data-pick]").forEach((button) => button.addEventListener("click", () => openPicker(button.dataset.pick, { mode: button.dataset.mode, exts: button.dataset.ext ? button.dataset.ext.split(",") : null, allowNewSubdir: button.dataset.new === "1" })));
     let plan = null;
@@ -30,7 +32,26 @@ export default {
     const summary = root.querySelector("#apply-summary");
     const movesBox = root.querySelector("#apply-moves");
     const resultBox = root.querySelector("#apply-result");
+    const jobBox = root.querySelector("#apply-job");
     const commitButton = root.querySelector("#apply-commit");
+    let currentJobId = localStorage.getItem("sieveJob:apply") || "";
+    let unsubscribe = null;
+    function listen(jobId) {
+      if (unsubscribe) unsubscribe();
+      currentJobId = jobId;
+      localStorage.setItem("sieveJob:apply", jobId);
+      unsubscribe = jobTracker.track(jobId, (job, error) => {
+        renderJobBox(jobBox, job, error);
+        if (job && job.status === "done") {
+          resultBox.replaceChildren(
+            el("div", { text: `已搬运 ${job.moved || 0} 张，跳过 ${(job.skipped || []).length} 张` }),
+            el("div", { class: "muted", text: job.mapping || "" }),
+            artifactLinks(job.artifacts || []),
+          );
+        }
+      });
+    }
+    if (currentJobId) listen(currentJobId);
     const payloadBase = () => ({ report: textValue("apply-report"), dest: textValue("apply-dest"), verdict: textValue("apply-verdict") || "both" });
     root.querySelector("#apply-preview").addEventListener("click", async () => {
       errorBox.textContent = "";
@@ -51,8 +72,9 @@ export default {
       if (!confirm(`确认搬运 ${(plan.moves || []).length} 张到 ${plan.dest}？`)) return;
       try {
         const payload = Object.assign({}, payloadBase(), { yes: true, plan_hash: plan.plan_hash, timestamp: plan.timestamp });
-        const data = await api("/api/apply/commit", { method: "POST", body: JSON.stringify(payload) });
-        resultBox.replaceChildren(el("div", { text: `已搬运 ${data.moved} 张，跳过 ${(data.skipped || []).length} 张` }), el("div", { class: "muted", text: data.mapping || "" }), artifactLinks(data.artifacts || []));
+        const data = await api("/api/jobs/apply", { method: "POST", body: JSON.stringify(payload) });
+        renderJobBox(jobBox, data.job);
+        listen(data.job.id);
         plan = null;
         commitButton.disabled = true;
       } catch (error) { errorBox.textContent = formatError(error); }

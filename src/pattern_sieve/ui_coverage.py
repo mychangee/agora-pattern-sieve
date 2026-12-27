@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 from pathlib import Path
 from typing import Any
 
@@ -157,6 +158,7 @@ def coverage_rows() -> list[dict[str, Any]]:
     return rows
 
 
+@functools.lru_cache(maxsize=1)
 def command_schema_summary() -> list[dict[str, Any]]:
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in coverage_rows():

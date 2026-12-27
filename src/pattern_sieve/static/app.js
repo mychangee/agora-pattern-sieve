@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { initPicker } from "./picker.js";
-import { handleRoute, initRouter, registerRoute } from "./router.js";
+import { handleRoute, initRouter, registerRoute, setDirty } from "./router.js";
 import scanPage from "./pages/scan.js";
 import reviewPage from "./pages/review.js";
 import collectPage from "./pages/collect.js";
@@ -22,6 +22,18 @@ const pageContainer = document.getElementById("page");
 window.addEventListener("sieve:unauthorized", () => {
   document.getElementById("session-banner").hidden = false;
   jobTracker.stopAll();
+});
+window.addEventListener("sieve:conflict", (event) => {
+  const banner = document.getElementById("conflict-banner");
+  banner.hidden = false;
+  document.getElementById("conflict-text").textContent = (event.detail && event.detail.message) || "数据已变化，请重新载入。";
+});
+document.getElementById("conflict-reload").addEventListener("click", () => location.reload());
+document.addEventListener("input", (event) => {
+  if (event.target && event.target.closest && event.target.closest("#page")) setDirty(true);
+});
+document.addEventListener("change", (event) => {
+  if (event.target && event.target.closest && event.target.closest("#page")) setDirty(true);
 });
 initPicker();
 initRouter(pageContainer);

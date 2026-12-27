@@ -14,6 +14,36 @@ export function csrfToken() {
   return meta ? meta.getAttribute("content") || "" : "";
 }
 
+function clearFieldErrors() {
+  document.querySelectorAll(".field-error").forEach((node) => node.remove());
+  document.querySelectorAll('[aria-invalid="true"]').forEach((node) => node.removeAttribute("aria-invalid"));
+}
+
+function markFieldErrors(fieldErrors) {
+  clearFieldErrors();
+  if (!fieldErrors || !Object.keys(fieldErrors).length) return;
+  for (const [field, messages] of Object.entries(fieldErrors)) {
+    const candidates = Array.from(document.querySelectorAll(`[name="${CSS.escape(field)}"], [id="${CSS.escape(field)}"]`));
+    if (!candidates.length) {
+      for (const node of document.querySelectorAll("#page input[id], #page select[id], #page textarea[id]")) {
+        if (node.id === field || node.id.endsWith(`-${field}`) || node.id.replaceAll("-", "_").endsWith(`_${field}`)) candidates.push(node);
+      }
+    }
+    for (const node of candidates) {
+      node.setAttribute("aria-invalid", "true");
+      const wrapper = node.closest(".field") || node.parentElement;
+      if (wrapper) {
+        const existing = wrapper.querySelector(".field-error");
+        if (existing) existing.remove();
+        const error = document.createElement("div");
+        error.className = "field-error";
+        error.textContent = (messages || []).join("; ");
+        wrapper.append(error);
+      }
+    }
+  }
+}
+
 export async function api(path, options = {}) {
   const headers = Object.assign({}, options.headers || {});
   if (options.method && options.method.toUpperCase() !== "GET") {
@@ -23,17 +53,18 @@ export async function api(path, options = {}) {
   const response = await fetch(path, Object.assign({}, options, { headers }));
   let data = {};
   try { data = await response.json(); } catch (err) { data = {}; }
-  if (response.status === 401) {
-    window.dispatchEvent(new CustomEvent("sieve:unauthorized"));
-  }
   if (!response.ok || data.ok === false) {
-    throw new ApiError(data.message || `${response.status} ${response.statusText}`, {
+    const error = new ApiError(data.message || `${response.status} ${response.statusText}`, {
       status: response.status,
       code: data.code || "",
       details: data.details || {},
       fieldErrors: data.field_errors || {},
       exitCode: data.exit_code ?? 2,
     });
+    if (error.fieldErrors && Object.keys(error.fieldErrors).length) markFieldErrors(error.fieldErrors);
+    if (response.status === 409) window.dispatchEvent(new CustomEvent("sieve:conflict", { detail: { message: error.message, code: error.code } }));
+    if (response.status === 401) window.dispatchEvent(new CustomEvent("sieve:unauthorized"));
+    throw error;
   }
   return data;
 }

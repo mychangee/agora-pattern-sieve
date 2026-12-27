@@ -32,6 +32,8 @@ def scan_config_preview(
 ) -> dict[str, Any]:
     if config_path and config_text is not None and str(config_text).strip():
         raise ServiceError("config_path 与 config_text 只能提供一个", code="validation_error")
+    if config_text is not None and len(str(config_text)) > 200_000:
+        raise ServiceError("config_text 过长（上限 200000 字符）", code="payload_too_large")
     try:
         if config_text is not None and str(config_text).strip():
             cfg = load_config_text(str(config_text))

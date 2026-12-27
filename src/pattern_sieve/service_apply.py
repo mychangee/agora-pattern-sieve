@@ -6,13 +6,20 @@ import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .errors import ServiceError
 from .mover import execute_moves, plan_moves, unique_batch_dir, write_mapping
 from .scanner import file_sha256
 from .service_common import ensure_within, opt
 from .workspace import ArtifactRegistry, OperationLock
+
+
+class ApplyCancelled(RuntimeError):
+    def __init__(self, partial_mapping: str = "", moved: int = 0):
+        super().__init__("搬运已取消")
+        self.partial_mapping = partial_mapping
+        self.moved = moved
 
 
 @dataclass
@@ -113,9 +120,19 @@ def preview_apply(
     *,
     allow_roots: list[Path] | None = None,
     forbidden_roots: list[Path] | None = None,
+    move_limit: int = 200,
 ) -> dict[str, Any]:
     plan = _plan(request, allow_roots=allow_roots, forbidden_roots=forbidden_roots, timestamp=request.timestamp)
-    return {"exit_code": 0, "dry_run": True, **plan}
+    all_moves = plan["moves"]
+    truncated = len(all_moves) > move_limit
+    return {
+        "exit_code": 0,
+        "dry_run": True,
+        **plan,
+        "moves": all_moves[:move_limit],
+        "moves_total": len(all_moves),
+        "truncated": truncated,
+    }
 
 
 def execute_apply(
@@ -126,6 +143,8 @@ def execute_apply(
     artifacts: ArtifactRegistry | None = None,
     register_artifacts: bool = False,
     job_id: str = "",
+    progress: Callable[[int, int, str], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     if not request.yes:
         return preview_apply(request, allow_roots=allow_roots, forbidden_roots=forbidden_roots)
@@ -144,9 +163,30 @@ def execute_apply(
     lock_ctx = OperationLock(Path(plan["dest"]), mode="exclusive", blocking=False)
     lock_ctx.__enter__()
     completed: list[dict[str, Any]] = []
+    total = len(moves)
+    partial_mapping_path = ""
+
+    def write_partial() -> str:
+        nonlocal partial_mapping_path
+        if not completed:
+            return ""
+        try:
+            mapping_path = write_mapping(batch_dir, completed)
+            partial = batch_dir / "mapping.partial.tsv"
+            shutil.copy2(mapping_path, partial)
+            partial_mapping_path = str(partial)
+        except OSError:
+            partial_mapping_path = ""
+        return partial_mapping_path
+
+    if progress:
+        progress(0, total, "")
     try:
         batch_dir.mkdir(parents=True, exist_ok=True)
-        for move in moves:
+        for index, move in enumerate(moves, start=1):
+            if should_cancel and should_cancel():
+                write_partial()
+                raise ApplyCancelled(partial_mapping_path, len(completed))
             source = Path(move["source"])
             target = Path(move["target"])
             if not source.is_file():
@@ -156,24 +196,25 @@ def execute_apply(
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(source), str(target))
             completed.append(move)
+            if progress:
+                progress(index, total, Path(move["source"]).name)
+            if should_cancel and should_cancel():
+                write_partial()
+                raise ApplyCancelled(partial_mapping_path, len(completed))
         mapping = write_mapping(batch_dir, completed)
+    except ApplyCancelled:
+        raise
     except Exception as exc:
-        partial_mapping = None
-        if completed:
-            try:
-                partial_mapping = write_mapping(batch_dir, completed)
-                partial_path = batch_dir / "mapping.partial.tsv"
-                shutil.copy2(partial_mapping, partial_path)
-            except OSError:
-                partial_mapping = None
+        partial_mapping = write_partial()
         if isinstance(exc, ServiceError):
             exc.details.setdefault("moved", len(completed))
-            exc.details.setdefault("mapping", str(partial_mapping) if partial_mapping else "")
+            exc.details.setdefault("mapping", partial_mapping)
+            exc.details.setdefault("partial", bool(completed))
             raise
         raise ServiceError(
             f"搬运失败：{exc}",
             code="apply_partial",
-            details={"moved": len(completed), "mapping": str(partial_mapping) if partial_mapping else ""},
+            details={"moved": len(completed), "mapping": partial_mapping, "partial": bool(completed)},
         ) from exc
     finally:
         lock_ctx.__exit__(None, None, None)

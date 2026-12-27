@@ -15,6 +15,7 @@ from .errors import ServiceError
 from .scanner import file_sha256
 
 CACHE_LOCK_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "pattern-sieve" / "locks"
+SENSITIVE_KEYS = ("token", "password", "secret", "cookie", "authorization")
 
 
 def _now() -> str:
@@ -29,6 +30,76 @@ def _lock_path_for(root: Path) -> Path:
         root = root.parent
     digest = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:24]
     return CACHE_LOCK_DIR / f"{digest}.lock"
+
+
+@contextlib.contextmanager
+def _file_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open("a+")
+    try:
+        try:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        except (ImportError, OSError):
+            pass
+        yield
+    finally:
+        try:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except (ImportError, OSError):
+            pass
+        handle.close()
+
+
+def _sanitize(value: Any, key: str = "") -> Any:
+    lower = key.lower()
+    if any(secret in lower for secret in SENSITIVE_KEYS):
+        return "REDACTED"
+    if lower in ("config_text", "base_prompt", "prompt"):
+        text = str(value or "")
+        return f"len={len(text)},sha256={hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"
+    if isinstance(value, dict):
+        return {str(k): _sanitize(v, str(k)) for k, v in list(value.items())[:50]}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize(item) for item in list(value)[:50]]
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, str):
+        return value[:300]
+    return value
+
+
+def record_operation(
+    root: Path | str,
+    kind: str,
+    params: dict[str, Any] | None = None,
+    *,
+    exit_code: int = 0,
+    artifact_ids: list[str] | None = None,
+    max_entries: int = 500,
+) -> None:
+    meta = Path(root) / "meta"
+    meta.mkdir(parents=True, exist_ok=True)
+    path = meta / "operations.jsonl"
+    entry = {
+        "ts": _now(),
+        "kind": kind,
+        "params": _sanitize(params or {}),
+        "exit_code": int(exit_code),
+        "artifact_ids": list(artifact_ids or []),
+    }
+    line = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
+    with _file_lock(meta / ".operations.lock"):
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        lines.append(line)
+        if len(lines) > max_entries:
+            lines = lines[-max_entries:]
+        from .prompt_analysis import atomic_write_text
+
+        atomic_write_text(path, "\n".join(lines) + "\n")
 
 
 class OperationLock:
@@ -166,15 +237,17 @@ class ArtifactRegistry:
                 artifacts.append(entry)
         if entries:
             with self._rlock:
-                payload = self._load()
-                payload["artifacts"].extend(entries)
-                payload["artifacts"] = self._prune(payload["artifacts"])
-                self._write(payload)
+                with _file_lock(self.meta_dir / ".artifacts.lock"):
+                    payload = self._load()
+                    payload["artifacts"].extend(entries)
+                    payload["artifacts"] = self._prune(payload["artifacts"])
+                    self._write(payload)
         return entries
 
     def get(self, artifact_id: str, name: str | None = None) -> dict[str, Any]:
         with self._rlock:
-            payload = self._load()
+            with _file_lock(self.meta_dir / ".artifacts.lock"):
+                payload = self._load()
         entry = next((item for item in payload["artifacts"] if item.get("id") == artifact_id), None)
         if entry is None:
             raise ServiceError("找不到产物", code="artifact_missing")

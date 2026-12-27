@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..errors import ServiceError
+from ..workspace import record_operation
 
 
 @dataclass
@@ -62,6 +63,15 @@ class Route:
 
 
 ROUTES: list[Route] = []
+READ_ONLY_POST = {
+    "config-preview",
+    "scan-config-preview",
+    "models-list",
+    "models-verify",
+    "apply-preview",
+    "prompt-compare",
+    "triage-verify-validation",
+}
 
 
 def route(
@@ -110,6 +120,22 @@ def dispatch_route(ctx: WebContext) -> bool:
         response = entry.handler(ctx)
         if not isinstance(response, WebResponse):
             response = WebResponse(payload=response)
+        if ctx.method == "POST" and response.status < 400 and entry.name not in READ_ONLY_POST:
+            artifact_ids: list[str] = []
+            if isinstance(response.payload, dict):
+                for item in response.payload.get("artifacts") or []:
+                    if isinstance(item, dict) and item.get("id"):
+                        artifact_ids.append(str(item["id"]))
+                result = response.payload.get("result")
+                if isinstance(result, dict):
+                    for item in result.get("artifacts") or []:
+                        if isinstance(item, dict) and item.get("id"):
+                            artifact_ids.append(str(item["id"]))
+            exit_code = response.payload.get("exit_code", 0) if isinstance(response.payload, dict) else 0
+            try:
+                record_operation(ctx.server.store.root, entry.name, ctx.payload or {}, exit_code=int(exit_code or 0), artifact_ids=artifact_ids)
+            except OSError:
+                pass
         if response.payload is not None:
             body = json.dumps(response.payload, ensure_ascii=False).encode("utf-8")
             ctx.handler._send(

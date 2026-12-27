@@ -20,6 +20,29 @@ class ModelCancelled(ModelError):
     pass
 
 
+_STATUS_SHA_CACHE: dict[tuple[str, int, int], str] = {}
+
+
+def cached_sha256(path: Path, *, fresh: bool = False) -> str:
+    if not fresh:
+        try:
+            stat = path.stat()
+        except OSError:
+            stat = None
+        if stat is not None:
+            key = (str(path), stat.st_size, stat.st_mtime_ns)
+            cached = _STATUS_SHA_CACHE.get(key)
+            if cached is not None:
+                return cached
+    digest = sha256_file(path)
+    try:
+        stat = path.stat()
+        _STATUS_SHA_CACHE[(str(path), stat.st_size, stat.st_mtime_ns)] = digest
+    except OSError:
+        pass
+    return digest
+
+
 def load_manifest() -> dict[str, Any]:
     try:
         return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
@@ -278,6 +301,8 @@ def _specs_for(entry: dict[str, Any]) -> list[dict[str, Any]]:
 def model_status(
     only: str | None = None,
     model_dir: str | None = None,
+    *,
+    fresh: bool = False,
 ) -> list[dict[str, Any]]:
     manifest = load_manifest()
     selected = _select_models(manifest, only)
@@ -297,7 +322,7 @@ def model_status(
                 try:
                     path = _bundled_ocr_path(spec)
                     row["path"] = str(path)
-                    row["status"] = "bundled" if path.is_file() and sha256_file(path) == spec["sha256"] else "bad"
+                    row["status"] = "bundled" if path.is_file() and cached_sha256(path, fresh=fresh) == spec["sha256"] else "bad"
                 except ModelError:
                     row["status"] = "missing_extra"
             else:
@@ -305,14 +330,14 @@ def model_status(
                 path = base / spec["filename"]
                 row["path"] = str(path)
                 if path.is_file():
-                    row["status"] = "ok" if sha256_file(path) == spec["sha256"] else "bad"
+                    row["status"] = "ok" if cached_sha256(path, fresh=fresh) == spec["sha256"] else "bad"
             rows.append(row)
     return rows
 
 
 def verify_models(only: str | None = None, model_dir: str | None = None) -> list[str]:
     errors: list[str] = []
-    for row in model_status(only=only, model_dir=model_dir):
+    for row in model_status(only=only, model_dir=model_dir, fresh=True):
         if row["status"] not in ("ok", "bundled"):
             errors.append(f"{row['model']}/{row['role']} {row['filename']}: {row['status']} ({row['path']})")
     return errors

@@ -35,6 +35,7 @@ from .service_prompt import (
     run_prompt_variants,
 )
 from .service_scan import ScanRequest, run_scan
+from .workspace import OperationLock
 from .service_triage import (
     CollectRequest,
     ExportLabelsRequest,
@@ -334,7 +335,7 @@ def models_verify_command(
 @app.command("collect")
 def collect_command(
     report: Optional[Path] = typer.Argument(None, help="report.json 路径；--undo 时不需要。"),
-    to: Path = typer.Option(..., "--to", help="annotation 目录。"),
+    to: Path = typer.Option(Path("annotation"), "--to", help="annotation 目录。"),
     count: int = typer.Option(30, "--count", min=1),
     strategy: str = typer.Option("boundary", "--strategy", help="boundary | stratified | random"),
     seed: int = typer.Option(42, "--seed"),
@@ -345,28 +346,30 @@ def collect_command(
     batch: Optional[str] = typer.Option(None, "--batch"),
     yes: bool = typer.Option(False, "--yes", help="真正复制并追加标签；默认 dry-run"),
 ) -> None:
-    store = TriageStore(to)
+    request = CollectRequest(
+        report=Path(report) if report else None,
+        to=Path(to),
+        count=count,
+        strategy=strategy,
+        seed=seed,
+        max_per_prompt=max_per_prompt,
+        min_per_verdict=min_per_verdict,
+        max_bytes=max_bytes,
+        undo=undo,
+        batch=batch,
+        yes=yes,
+    )
     try:
-        if undo:
-            if not batch:
-                typer.echo("错误：--undo 需要 --batch", err=True)
-                raise typer.Exit(2)
-            result = collect_undo(store, batch, yes=yes)
-        else:
-            if report is None:
-                typer.echo("错误：缺少 report.json 路径", err=True)
-                raise typer.Exit(2)
-            result = collect_commit(
-                store,
-                report,
-                count=count,
-                strategy=strategy,
-                seed=seed,
-                max_per_prompt=max_per_prompt,
-                min_per_verdict=min_per_verdict,
-                max_bytes=max_bytes,
-                dry_run=not yes,
-            )
+        if undo and not batch:
+            typer.echo("错误：--undo 需要 --batch", err=True)
+            raise typer.Exit(2)
+        if not undo and report is None:
+            typer.echo("错误：缺少 report.json 路径", err=True)
+            raise typer.Exit(2)
+        result = collect_service(request)
+    except ServiceError as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(exc.exit_code)
     except TriageError as exc:
         typer.echo(f"错误：{exc}", err=True)
         raise typer.Exit(exc.status if 0 < exc.status < 125 else 2)
@@ -509,12 +512,11 @@ def triage_migrate_command(
     root: Path = typer.Argument(Path("annotation"), help="annotation 目录。"),
     yes: bool = typer.Option(False, "--yes", help="写入迁移；默认 dry-run。"),
 ) -> None:
-    store = TriageStore(root)
     try:
-        result = store.migrate_annotation(dry_run=not yes)
-    except TriageError as exc:
+        result = migrate_annotation_service(Path(root), MigrateRequest(yes=yes))
+    except (ServiceError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(getattr(exc, "exit_code", 2))
     typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
 
 
@@ -530,21 +532,18 @@ def triage_import_command(
     if (report is None) == (source_buckets is None):
         typer.echo("错误：必须且只能提供 REPORT 或 --source-buckets 之一", err=True)
         raise typer.Exit(2)
+    request = TriageImportRequest(
+        report=Path(report) if report else None,
+        source_buckets=Path(source_buckets) if source_buckets else None,
+        latest=latest,
+        move=move,
+        yes=yes,
+    )
     try:
-        if source_buckets is not None:
-            result = import_source_buckets(
-                source_buckets,
-                workdir,
-                mode="move" if move else "copy",
-                dry_run=not yes,
-                latest=latest,
-            )
-        else:
-            assert report is not None
-            result = import_report_to_triage(report, workdir, mode="move" if move else "copy", dry_run=not yes)
-    except TriageError as exc:
+        result = triage_import(Path(workdir), request, allow_roots=None)
+    except (ServiceError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(exc.status if 0 < exc.status < 125 else 2)
+        raise typer.Exit(getattr(exc, "exit_code", 2))
     if result.get("dry_run"):
         if "source_buckets" in result:
             typer.echo(
@@ -578,27 +577,18 @@ def triage_move_command(
     yes: bool = typer.Option(False, "--yes", help="真正移动；默认 dry-run。"),
     revision: Optional[str] = typer.Option(None, "--revision", help="If-Match 版本"),
 ) -> None:
-    store = TriageStore(root)
+    request = TriageMoveRequest(to=to, filenames=list(filenames), with_label=with_label, yes=yes, revision=revision)
     try:
-        if not yes:
-            table = store.load_labels()
-            rows = {row["filename"]: row for row in table.rows}
-            for name in filenames:
-                if name not in rows:
-                    raise TriageError(f"标签表中不存在：{name}", code="unknown_file")
-                typer.echo(f"[dry-run] {name}: {store.bucket_of(store.find_image(name, rows[name].get('location','')) or store.root)} -> {to}")
-            typer.echo("dry-run：加 --yes 才移动。")
-            return
-        result = store.move_items(
-            filenames,
-            to,
-            label_mode="label_and_move" if with_label else "move",
-            expected_revision=revision,
-        )
-    except TriageError as exc:
+        result = move_service(Path(root), request, allow_roots=None)
+    except (ServiceError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(exc.status if 0 < exc.status < 125 else 2)
-    typer.echo(f"已移动 {result.get('result', {}).get('moved', 0)} 张到 {to}，revision {result.get('result', {}).get('revision', '')}")
+        raise typer.Exit(getattr(exc, "exit_code", 2))
+    if result.get("dry_run"):
+        for item in result.get("planned", []):
+            typer.echo(f"[dry-run] {item['filename']}: {item['bucket']} -> {to}")
+        typer.echo("dry-run：加 --yes 才移动。")
+        return
+    typer.echo(f"已移动 {result.get('result', {}).get('result', {}).get('moved', 0)} 张到 {to}，revision {result.get('result', {}).get('result', {}).get('revision', '')}")
 
 
 @triage_app.command("label")
@@ -611,10 +601,11 @@ def triage_label_command(
 ) -> None:
     store = TriageStore(root)
     try:
-        result = store.label_items(filenames, label, note=note, expected_revision=revision)
-    except TriageError as exc:
+        with OperationLock(Path(root), mode="exclusive", blocking=False):
+            result = store.label_items(filenames, label, note=note, expected_revision=revision)
+    except (ServiceError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(exc.status if 0 < exc.status < 125 else 2)
+        raise typer.Exit(getattr(exc, "exit_code", getattr(exc, "status", 2)))
     typer.echo(f"已更新 {len(filenames)} 张，revision {result.get('result', {}).get('revision', '')}")
 
 
@@ -624,17 +615,15 @@ def triage_export_labels_command(
     out: Optional[Path] = typer.Option(None, "-o", "--out", help="输出路径；省略则打印到 stdout"),
     bom: bool = typer.Option(False, "--bom", help="输出 UTF-8 BOM（方便 Excel）"),
 ) -> None:
-    store = TriageStore(root)
     try:
-        text = store.export_labels_text(bom=bom)
-    except TriageError as exc:
+        result = export_labels(Path(root), ExportLabelsRequest(out=Path(out) if out else None, bom=bom))
+    except (ServiceError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(2)
-    if out:
-        out.write_text(text, encoding="utf-8")
-        typer.echo(str(out))
+        raise typer.Exit(getattr(exc, "exit_code", 2))
+    if result.get("out"):
+        typer.echo(result["out"])
     else:
-        typer.echo(text, nl=False)
+        typer.echo(result["text"], nl=False)
 
 
 @triage_app.command("import-labels")
@@ -643,13 +632,13 @@ def triage_import_labels_command(
     source: Path = typer.Argument(..., help="要导入的 TSV 标签文件。"),
     revision: Optional[str] = typer.Option(None, "--revision", help="If-Match 版本"),
 ) -> None:
-    store = TriageStore(root)
     try:
-        result = store.import_labels(source, expected_revision=revision)
-    except TriageError as exc:
+        result = triage_import_labels(Path(root), TriageImportLabelsRequest(source=Path(source), revision=revision))
+    except (ServiceError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(exc.status if 0 < exc.status < 125 else 2)
-    typer.echo(json.dumps(result, ensure_ascii=False))
+        raise typer.Exit(getattr(exc, "exit_code", 2))
+    payload = {key: value for key, value in result.items() if key != "exit_code"}
+    typer.echo(json.dumps(payload, ensure_ascii=False))
 
 
 @triage_app.command("undo")
@@ -657,12 +646,11 @@ def triage_undo_command(
     root: Path = typer.Argument(..., help="annotation 或普通 triage 工作区。"),
     action_id: Optional[str] = typer.Option(None, "--action", help="只允许撤销最近一次动作 ID"),
 ) -> None:
-    store = TriageStore(root)
     try:
-        result = store.undo_last(action_id)
-    except TriageError as exc:
+        result = undo_service(Path(root), action_id=action_id, allow_roots=None)
+    except (ServiceError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(exc.status if 0 < exc.status < 125 else 2)
+        raise typer.Exit(getattr(exc, "exit_code", 2))
     typer.echo(json.dumps(result.get("result", {}), ensure_ascii=False))
 
 
@@ -676,20 +664,21 @@ def triage_export_validation_command(
     copy_images: bool = typer.Option(False, "--copy-images", help="复制图片为独立冻结版本"),
     yes: bool = typer.Option(False, "--yes", help="写入版本目录；默认 dry-run。"),
 ) -> None:
+    request = ExportValidationRequest(
+        name=name,
+        labels=Path(labels) if labels else None,
+        splits=splits,
+        require_binary=require_binary,
+        copy_images=copy_images,
+        yes=yes,
+    )
     try:
-        result = export_validation(
-            root,
-            name,
-            labels_path=labels,
-            splits=splits,
-            require_binary=require_binary,
-            copy_images=copy_images,
-            dry_run=not yes,
-        )
-    except TriageError as exc:
+        result = export_validation_service(Path(root), request, allow_roots=None)
+    except (ServiceError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(exc.status if 0 < exc.status < 125 else 2)
-    typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+        raise typer.Exit(getattr(exc, "exit_code", 2))
+    payload = {key: value for key, value in result.items() if key != "exit_code"}
+    typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
 @triage_app.command("verify-validation")
@@ -697,11 +686,12 @@ def triage_verify_validation_command(
     version_dir: Path = typer.Argument(..., help="annotation/versions/<version> 目录。"),
 ) -> None:
     try:
-        result = verify_validation_version(version_dir)
-    except TriageError as exc:
+        result = verify_validation_service(VerifyValidationRequest(version_dir=Path(version_dir)))
+    except (ServiceError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(exc.status if 0 < exc.status < 125 else 2)
-    typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+        raise typer.Exit(getattr(exc, "exit_code", 2))
+    payload = {key: value for key, value in result.items() if key != "exit_code"}
+    typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
 @triage_app.command("conflicts")

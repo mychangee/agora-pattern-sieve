@@ -38,14 +38,26 @@ def triage_import_labels_route(ctx: WebContext) -> WebResponse:
 @route("POST", "/api/triage/export-labels", name="triage-export-labels", path_fields=("out",))
 def triage_export_labels_route(ctx: WebContext) -> WebResponse:
     request = parse_request(ExportLabelsRequest, known_payload(ExportLabelsRequest, ctx.payload or {}))
-    result = export_labels(ctx.server.store.root, request, allow_roots=ctx.server.allow_roots)
+    result = export_labels(
+        ctx.server.store.root,
+        request,
+        allow_roots=ctx.server.allow_roots,
+        artifacts=ctx.server.artifacts,
+        register_artifacts=True,
+    )
     return WebResponse(payload={"ok": True, **result})
 
 
 @route("POST", "/api/triage/export-validation", name="triage-export-validation", path_fields=("labels",))
 def triage_export_validation_route(ctx: WebContext) -> WebResponse:
     request = parse_request(ExportValidationRequest, known_payload(ExportValidationRequest, ctx.payload or {}))
-    result = export_validation_service(ctx.server.store.root, request, allow_roots=ctx.server.allow_roots)
+    result = export_validation_service(
+        ctx.server.store.root,
+        request,
+        allow_roots=ctx.server.allow_roots,
+        artifacts=ctx.server.artifacts,
+        register_artifacts=True,
+    )
     return WebResponse(payload={"ok": True, **result})
 
 

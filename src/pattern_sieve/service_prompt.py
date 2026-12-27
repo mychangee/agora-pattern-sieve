@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .errors import ServiceError
 from .prompt_analysis import (
@@ -64,12 +64,25 @@ def run_prompt_report(
     artifacts: ArtifactRegistry | None = None,
     register_artifacts: bool = False,
     job_id: str = "",
+    progress: Callable[[int, int, str], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
+    if len(request.reports) > 100:
+        raise ServiceError("report 数量超过上限 100", code="payload_too_large")
     reports = [ensure_within(path, allow_roots, label="报告路径") for path in request.reports]
     labels = ensure_within(request.labels, allow_roots, label="标签路径")
     out = ensure_within(request.out, allow_roots, label="输出目录")
     try:
-        result = build_prompt_report(reports, labels, min_support=request.min_support, splits=request.splits)
+        result = build_prompt_report(
+            reports,
+            labels,
+            min_support=request.min_support,
+            splits=request.splits,
+            progress=progress,
+            should_cancel=should_cancel,
+        )
+        if should_cancel and should_cancel():
+            raise ServiceError("分析已取消", code="service_failed")
         paths = write_prompt_report_outputs(result, out)
     except PromptAnalysisError as exc:
         raise ServiceError(str(exc), code=exc.code if exc.code in ("invalid_manifest", "missing_labels", "missing_report", "invalid_report", "empty_report") else "validation_error") from exc
@@ -98,6 +111,8 @@ def run_prompt_variants(
     artifacts: ArtifactRegistry | None = None,
     register_artifacts: bool = False,
 ) -> dict[str, Any]:
+    if request.base_prompt and len(request.base_prompt) > 20000:
+        raise ServiceError("base-prompt 过长（上限 20000 字符）", code="payload_too_large")
     report_path = ensure_within(request.prompt_report, allow_roots, label="prompt-report 路径")
     out = ensure_within(request.out, allow_roots, label="输出目录")
     base_file = ensure_within(request.base_file, allow_roots, label="base-file 路径") if request.base_file else None

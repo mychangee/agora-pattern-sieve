@@ -20,6 +20,31 @@ def apply_preview(ctx: WebContext) -> WebResponse:
 
 @route(
     "POST",
+    "/api/jobs/apply",
+    name="apply-job",
+    dangerous=True,
+    confirm_field="yes",
+    path_fields=("report", "dest"),
+)
+def apply_job(ctx: WebContext) -> WebResponse:
+    payload = ctx.payload or {}
+    require_confirm(payload.get("yes"))
+    if not payload.get("plan_hash") or not payload.get("timestamp"):
+        raise ServiceError("apply 需要预览返回的 plan_hash 与 timestamp", code="validation_error", field_errors={"plan_hash": ["必填字段"]})
+    request = parse_request(ApplyRequest, known_payload(ApplyRequest, payload))
+    job = ctx.server.jobs.submit_apply(
+        report=request.report,
+        dest=request.dest,
+        verdict=request.verdict,
+        plan_hash=request.plan_hash,
+        timestamp=request.timestamp,
+        confirm=payload.get("yes") is True,
+    )
+    return WebResponse(payload={"ok": True, "job": job})
+
+
+@route(
+    "POST",
     "/api/apply/commit",
     name="apply-commit",
     dangerous=True,

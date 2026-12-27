@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="__CSRF_TOKEN__">
+  <title>pattern-sieve 审阅工作台</title>
+  <link rel="stylesheet" href="/static/workbench.css">
+</head>
+<body>
+<header>
+  <h1>pattern-sieve 审阅工作台</h1>
+  <span id="state-info" class="muted"></span>
+  <div class="tabs">
+    <button data-tab="review" class="active">审阅标注</button>
+    <button data-tab="collect">候选采集</button>
+    <button data-tab="conflicts">冲突</button>
+  </div>
+  <select id="mode">
+    <option value="label">仅标注</option>
+    <option value="label_and_move">标注并移动</option>
+    <option value="move">仅移动</option>
+  </select>
+  <select id="filter"></select>
+  <input id="query" placeholder="搜索 filename / seed / 提示词">
+  <select id="sort"><option value="filename">文件名</option><option value="aesthetic_score">美学分↑</option><option value="-aesthetic_score">美学分↓</option><option value="flags">flag 数</option></select>
+  <button id="reload">刷新</button>
+  <a href="/api/labels/export" target="_blank"><button>导出 labels.tsv</button></a>
+  <button id="undo" class="danger">撤销 Z</button>
+</header>
+<section id="panel-review" class="panel active">
+  <div class="selection-bar">
+    <span id="selected-info" class="muted">未选择</span>
+    <button id="select-filtered">全选当前筛选</button>
+    <button id="invert-page">反选本页</button>
+    <button id="clear-selection">清空选择</button>
+    <span class="muted">批量：</span>
+    <button class="good" data-bulk="good">G good</button>
+    <button class="pending" data-bulk="review">U review</button>
+    <button class="bad" data-bulk="bad">B bad</button>
+    <button data-bulk="keep" data-move-bulk="1">→ keep</button>
+    <button data-bulk="review" data-move-bulk="1">→ review</button>
+    <button data-bulk="reject" data-move-bulk="1">→ reject</button>
+    <input id="bulk-note" placeholder="批量备注">
+    <label class="muted"><input id="overwrite-notes" type="checkbox"> 覆盖已有备注</label>
+    <button id="apply-note">应用备注</button>
+  </div>
+  <div id="selection-errors" class="error"></div>
+  <div id="items" class="grid"></div>
+  <div id="pager" class="row" style="margin-top:10px"></div>
+</section>
+<section id="panel-collect" class="panel">
+  <h3 style="font-size:14px">扫描任务</h3>
+  <div class="row">
+    <span class="field"><input id="scan-root" placeholder="扫描目录（需在 --allow-root 内）" style="min-width:300px"><button type="button" data-picker="scan-root">浏览</button></span>
+    <span class="field"><input id="scan-out" placeholder="输出目录（可选）" style="min-width:200px"><button type="button" data-picker="scan-out">浏览</button><button type="button" data-picker-clear="scan-out">清空</button></span>
+    <span class="field"><input id="scan-config" placeholder="sieve.toml（可选）" style="min-width:170px"><button type="button" data-picker="scan-config">浏览</button><button type="button" data-picker-clear="scan-config">清空</button></span>
+    <button id="scan-start">开始扫描</button>
+    <button id="scan-cancel" class="danger">取消任务</button>
+  </div>
+  <div id="job-box" class="list-item" style="margin-top:8px">
+    <div id="job-status" class="muted">没有运行中的任务</div>
+    <div class="progress"><div id="job-progress"></div></div>
+    <div id="job-detail" class="muted"></div>
+    <button id="use-report" style="display:none">用此报告预览采集</button>
+  </div>
+  <h3 style="font-size:14px;margin-top:14px">候选采集</h3>
+  <div class="row">
+    <span class="field"><input id="report-path" placeholder="report.json 路径" style="min-width:400px"><button type="button" data-picker="report-path">浏览</button><button type="button" data-picker-clear="report-path">清空</button></span>
+    <select id="strategy"><option value="boundary">boundary</option><option value="stratified">stratified</option><option value="random">random</option></select>
+    <input id="count" type="number" value="30" min="1" style="width:80px">
+    <input id="seed" type="number" value="42" style="width:80px">
+    <button id="preview-btn">预览</button>
+    <button id="commit-btn" class="danger">确认复制</button>
+  </div>
+  <p class="muted">先预览，再确认复制；仅追加到 annotation/images 与空白标签（split=pool）。</p>
+  <div id="collect-result" class="list"></div>
+  <div id="collect-undo-row" class="row" style="margin-top:12px">
+    <input id="undo-batch" placeholder="要撤销的批次 ID">
+    <button id="collect-undo-btn" class="danger">撤销批次</button>
+  </div>
+</section>
+<section id="panel-conflicts" class="panel">
+  <div class="row">
+    <button id="conflicts-btn">刷新冲突</button>
+    <label class="muted"><input id="show-ignored" type="checkbox"> 显示已忽略</label>
+  </div>
+  <div id="conflicts-list" class="list" style="margin-top:8px"></div>
+</section>
+<dialog id="picker-dialog" class="picker" aria-labelledby="picker-title">
+  <div class="row" style="justify-content:space-between">
+    <strong id="picker-title">选择目录</strong>
+    <span class="field"><span class="muted">允许根</span><select id="picker-roots"></select></span>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button type="button" id="picker-up">上一级</button>
+    <span id="picker-crumbs" class="row"></span>
+    <button type="button" id="picker-refresh">刷新</button>
+    <label class="muted"><input id="picker-hidden" type="checkbox"> 显示隐藏</label>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <input id="picker-jump" placeholder="粘贴路径后回车前往" style="flex:1;min-width:240px">
+    <button type="button" id="picker-go">前往</button>
+  </div>
+  <div id="picker-path" class="muted" style="margin-top:6px"></div>
+  <div id="picker-error" class="error"></div>
+  <div id="picker-list" class="picker-list" role="listbox" aria-label="目录与文件"></div>
+  <div id="picker-truncated" class="muted" style="display:none">目录项过多，只显示前 2000 项；可粘贴路径直接前往。</div>
+  <div class="row" id="picker-new-row" style="display:none;margin-top:8px">
+    <input id="picker-new-name" placeholder="新建子目录名（单个路径段）">
+    <span class="muted">或选择已有目录</span>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:10px">
+    <span id="picker-hint" class="muted"></span>
+    <button type="button" id="picker-choose-dir" class="good">选择当前目录</button>
+    <button type="button" id="picker-choose-file" class="good" style="display:none">选择此文件</button>
+    <button type="button" id="picker-cancel">取消</button>
+  </div>
+</dialog>
+<div id="toast" class="toast"></div>
+
+<script src="/static/workbench.js" defer></script>
+</body>
+</html>

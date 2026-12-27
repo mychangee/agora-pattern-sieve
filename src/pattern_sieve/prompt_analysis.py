@@ -11,11 +11,12 @@ import uuid
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from . import __version__
 from .labels import LabelError, LabelTable, normalize_label, read_labels
 from .model import PromptFields
+from .pipeline import PipelineCancelled
 from .prompt_meta import normalize_prompt, parse_prompt, split_segments
 
 SCHEMA_VERSION = 1
@@ -595,7 +596,11 @@ def build_prompt_report(
     *,
     min_support: int = DEFAULT_MIN_SUPPORT,
     splits: Iterable[str] | str | None = None,
+    progress: Callable[[int, int, str], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
+    if should_cancel and should_cancel():
+        raise PipelineCancelled("分析已取消")
     if min_support < 1:
         raise PromptAnalysisError("min-support 必须 >= 1", code="invalid_min_support")
     split_list = None
@@ -607,7 +612,11 @@ def build_prompt_report(
         if not split_list:
             raise PromptAnalysisError("splits 不能为空", code="invalid_splits")
     labels_path = Path(labels_path)
+    if progress:
+        progress(0, 1, "读取标签与报告")
     table, manifest_verified = load_labels_for_analysis(labels_path)
+    if should_cancel and should_cancel():
+        raise PipelineCancelled("分析已取消")
     report_data = load_report_images(report_paths)
     joined = join_report_labels(table.rows, report_data, splits=split_list)
     records = joined["records"]
@@ -623,7 +632,12 @@ def build_prompt_report(
         "phrases": defaultdict(_new_bucket),
         "templates": defaultdict(_new_bucket),
     }
-    for record in records:
+    total_records = max(1, len(records))
+    for record_index, record in enumerate(records, start=1):
+        if should_cancel and should_cancel():
+            raise PipelineCancelled("分析已取消")
+        if progress and (record_index == 1 or record_index % 25 == 0 or record_index == total_records):
+            progress(record_index, total_records, record.get("filename", ""))
         if record["label"] not in ("good", "bad", "review") or not record["prompt_available"]:
             continue
         memberships = _group_memberships(
@@ -795,6 +809,10 @@ def build_prompt_report(
                 warnings.append(f"没有标签属于 split：{split}")
     if not binary:
         warnings.append("没有可用的 good/bad 二分类样本")
+    if should_cancel and should_cancel():
+        raise PipelineCancelled("分析已取消")
+    if progress:
+        progress(total_records, total_records, "完成")
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _now(),

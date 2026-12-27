@@ -10,6 +10,12 @@ export default {
   title: "审阅与标注",
   render(root) {
     root.innerHTML = `
+      <div class="row" role="tablist">
+        <button type="button" class="primary" data-review-view="workbench">审阅工作台</button>
+        <button type="button" data-review-view="tools">CLI 工具</button>
+      </div>
+      <iframe id="review-workbench-frame" class="workbench-frame" src="/review" title="审阅工作台"></iframe>
+      <div id="review-tools" hidden>
       <section class="card">
         <h2>审阅与标注</h2>
         <p>日常标注、批量选择、冲突处理、快捷键与撤销在 <a href="/" target="_blank">旧审阅工作台</a>。下面是 CLI 等价工具表单，操作当前 served root。</p>
@@ -100,8 +106,15 @@ export default {
           <button type="button" class="danger" id="undo-run">撤销</button>
         </div>
         <div id="undo-result"></div>
-      </section>`;
+      </section>
+      </div>`;
     pickerButtons(root);
+    root.querySelectorAll("[data-review-view]").forEach((button) => button.addEventListener("click", () => {
+      const showWorkbench = button.dataset.reviewView === "workbench";
+      root.querySelector("#review-workbench-frame").hidden = !showWorkbench;
+      root.querySelector("#review-tools").hidden = showWorkbench;
+      root.querySelectorAll("[data-review-view]").forEach((item) => item.classList.toggle("primary", item === button));
+    }));
     const show = (id, data, isError = false) => {
       const box = root.querySelector(`#${id}`);
       box.replaceChildren(el(isError ? "div" : "pre", { class: isError ? "error" : "", text: isError ? formatError(data) : JSON.stringify(data, null, 2) }));

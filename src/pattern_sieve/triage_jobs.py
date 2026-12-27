@@ -17,6 +17,7 @@ from .models import ModelCancelled, ModelError
 from .pipeline import PipelineCancelled, run_pipeline
 from .report import write_report
 from .scanner import file_sha256
+from .service_apply import ApplyCancelled, ApplyRequest, execute_apply
 from .service_models import ModelsFetchRequest, fetch_models_service, validate_mirror
 from .service_prompt import PromptReportRequest, run_prompt_report
 from .triage import ConflictError, NotFoundError, TriageError, TriageStore, _atomic_write
@@ -338,6 +339,58 @@ class JobManager:
             )
             return self._enqueue(job)
 
+    def submit_apply(
+        self,
+        *,
+        report: Path | str,
+        dest: Path | str,
+        verdict: str = "both",
+        plan_hash: str | None = None,
+        timestamp: str | None = None,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        if not confirm:
+            raise ConflictError("apply 需要确认", code="confirmation_required")
+        if not plan_hash or not timestamp:
+            raise TriageError("apply 需要 plan_hash 与 timestamp", code="validation_error")
+        report_path = self._resolve_allowed(report, label="报告路径")
+        if not report_path.is_file():
+            raise TriageError(f"找不到报告：{report_path}", code="missing_report")
+        dest_path = self._resolve_allowed(dest, label="搬运目标目录")
+        if dest_path.exists() and not dest_path.is_dir():
+            raise TriageError(f"目标路径不是目录：{dest_path}", code="invalid_path")
+        if self.store.frozen and _is_within(dest_path, self.store.root.resolve()):
+            raise TriageError("搬运目标不能在冻结 annotation 目录内", code="path_not_allowed", status=403)
+        with self._lock:
+            idem_material = {
+                "kind": "apply",
+                "report": str(report_path),
+                "report_sha": file_sha256(report_path),
+                "dest": str(dest_path),
+                "verdict": verdict,
+                "plan_hash": plan_hash,
+                "timestamp": timestamp,
+            }
+            idem_key = hashlib.sha256(json.dumps(idem_material, sort_keys=True).encode("utf-8")).hexdigest()
+            existing = self._find_idempotent(idem_key)
+            if existing is not None:
+                return existing
+            job_id = uuid.uuid4().hex
+            job = self._base_job(job_id, "apply", "files")
+            job.update(
+                {
+                    "report": str(report_path),
+                    "dest": str(dest_path),
+                    "verdict": verdict,
+                    "plan_hash": plan_hash,
+                    "timestamp": timestamp,
+                    "mapping": "",
+                    "moved": 0,
+                    "idempotency_key": idem_key,
+                }
+            )
+            return self._enqueue(job)
+
     def get(self, job_id: str) -> dict[str, Any]:
         with self._lock:
             job = self._jobs.get(job_id)
@@ -398,6 +451,8 @@ class JobManager:
                     self._execute_models_fetch(job_id, event)
                 elif kind == "prompt-report":
                     self._execute_prompt_report(job_id, event)
+                elif kind == "apply":
+                    self._execute_apply(job_id, event)
                 else:
                     self._execute_scan(job_id, event)
             except Exception as exc:  # noqa: BLE001
@@ -429,6 +484,17 @@ class JobManager:
             self._publish(job, event, last_write, force=True)
 
     def _finish_failed(self, job_id: str, exc: Exception) -> None:
+        details = getattr(exc, "details", {}) or {}
+        artifacts = []
+        mapping = details.get("mapping", "") or ""
+        partial = bool(details.get("partial", False))
+        if partial and mapping and self.artifacts is not None:
+            try:
+                artifacts = self.artifacts.register_files(
+                    [mapping], kind="apply-mapping", job_id=job_id, command="apply", partial=True
+                )
+            except Exception:  # noqa: BLE001
+                artifacts = []
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
@@ -440,6 +506,11 @@ class JobManager:
             job["error_message"] = str(exc)
             status_code = getattr(exc, "exit_code", None) or getattr(exc, "status", 2)
             job["exit_code"] = status_code if isinstance(status_code, int) and 0 < status_code < 125 else 2
+            if partial:
+                job["partial"] = True
+                job["moved"] = details.get("moved", job.get("moved", 0))
+                job["mapping"] = mapping
+                job["artifacts"] = artifacts
             self._write_job(job)
 
     def _execute_scan(self, job_id: str, event: threading.Event) -> None:
@@ -557,6 +628,13 @@ class JobManager:
                 job["done"] = 0
                 job["current"] = "分析中"
             self._publish(job, event, last_write, force=True)
+            def report_progress(done: int, total: int, label: str) -> None:
+                with self._lock:
+                    job["done"] = done
+                    job["total"] = total
+                    job["current"] = label
+                self._publish(job, event, last_write)
+
             request = PromptReportRequest(
                 reports=reports,
                 labels=labels,
@@ -570,6 +648,8 @@ class JobManager:
                 artifacts=self.artifacts,
                 register_artifacts=True,
                 job_id=job_id,
+                progress=report_progress,
+                should_cancel=event.is_set,
             )
             if event.is_set():
                 raise PipelineCancelled("分析已取消")
@@ -590,6 +670,72 @@ class JobManager:
                 self._publish(job, event, last_write, force=True)
         except PipelineCancelled:
             self._mark_cancelled(job_id, event, last_write)
+
+    def _execute_apply(self, job_id: str, event: threading.Event) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            request = ApplyRequest(
+                report=Path(job["report"]),
+                dest=Path(job["dest"]),
+                verdict=job.get("verdict", "both"),
+                yes=True,
+                plan_hash=job.get("plan_hash"),
+                timestamp=job.get("timestamp"),
+            )
+        last_write = [0.0]
+
+        def progress(done: int, total: int, label: str) -> None:
+            with self._lock:
+                job["done"] = done
+                job["total"] = total
+                job["current"] = label
+            self._publish(job, event, last_write)
+
+        forbidden = [self.store.images_dir] if self.store.frozen else None
+        try:
+            result = execute_apply(
+                request,
+                allow_roots=self.allow_roots,
+                forbidden_roots=forbidden,
+                artifacts=self.artifacts,
+                register_artifacts=True,
+                job_id=job_id,
+                progress=progress,
+                should_cancel=event.is_set,
+            )
+            with self._lock:
+                job["status"] = "done"
+                job["finished_at"] = _now()
+                job["exit_code"] = 0
+                job["mapping"] = result.get("mapping") or ""
+                job["moved"] = result.get("moved", 0)
+                job["skipped"] = result.get("skipped", [])
+                job["artifacts"] = result.get("artifacts", [])
+                job["partial"] = bool(result.get("partial", False))
+                job["current"] = ""
+                self._publish(job, event, last_write, force=True)
+        except ApplyCancelled as exc:
+            artifacts = []
+            if exc.partial_mapping and self.artifacts is not None:
+                artifacts = self.artifacts.register_files(
+                    [exc.partial_mapping],
+                    kind="apply-mapping",
+                    job_id=job_id,
+                    command="apply",
+                    partial=True,
+                )
+            with self._lock:
+                job["status"] = "cancelled"
+                job["finished_at"] = _now()
+                job["current"] = ""
+                job["error_code"] = "cancelled"
+                job["error_message"] = "已取消"
+                job["exit_code"] = 130
+                job["partial"] = exc.moved > 0
+                job["moved"] = exc.moved
+                job["mapping"] = exc.partial_mapping
+                job["artifacts"] = artifacts
+                self._publish(job, event, last_write, force=True)
 
     def shutdown(self, timeout: float = 2.0) -> None:
         with self._lock:

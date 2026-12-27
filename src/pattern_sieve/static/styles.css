@@ -47,3 +47,8 @@ pre { white-space:pre-wrap; background:#f8f5ef; border:1px solid var(--line); bo
 .ok { color:#2f5a2a; } .bad { color:var(--danger); } .warn { color:#80560c; }
 a { color:var(--accent); }
 @media (max-width: 900px) { .sidebar { width:140px; flex-basis:140px; } }
+
+.field-error { color:var(--danger); font-size:12px; margin-top:2px; }
+[aria-invalid="true"] { border-color:var(--danger); outline:1px solid var(--danger); }
+
+.workbench-frame { width:100%; height:78vh; border:1px solid var(--line); border-radius:8px; background:#fff; display:block; margin:8px 0; }
