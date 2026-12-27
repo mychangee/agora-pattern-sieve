@@ -10,7 +10,7 @@
 
 **Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1.5 天；T13 CLI 全功能 UI 覆盖另计约 1 到 1.5 天，需 T10/T11/T12 完成后开始）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-27）：T1 到 T9、F1 到 F4、T10、T11（代码与基线分析，待用户受控生成批次验证）、T12（含剩余增强）、T13（含 R1-R4 与 `/legacy` 清理）均已完成；172 默认 + 8 ml 测试通过。T12 真实浏览器验收：共享 Playwright 1.66.1 + Chromium headless，10/10 场景在 `/` 与 `/review` 通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-static-report.md`；T11 基线证据见 `.omo/evidence/t11-prompt-analysis.md`；T13 静态审阅工作台已完成；T15 已完成：审阅模块原生并入 `/app#/review`，`/review`、旧 `workbench.html/css/js`、iframe 与 `/legacy`/旧 `_html_page` 已删除，`/app` 唯一入口、`/` 303 重定向到 `/app`；T12 10 场景与 T13 smoke 在 `/app` 原生路由通过，legacy API 写路由有操作审计，CLI conflicts 有写锁。T14 全部完成：T14A（eval、apply --undo）、T14B（增量缓存、variant 归属）、T14C（重复簇 report/TSV/API 与工作台簇视图、代表图/移 review、facets 多选筛选与 hash query/sessionStorage 状态、原图流式端点、灯箱、doctor/冷却缓存/配置页）与优化清单全部落地；真实 161 标签 `sieve eval` 证据写入 `.omo/evidence/t14-eval/`；T13 浏览器 smoke 扩展覆盖 eval、apply undo、lightbox、multi-filter、doctor 并通过；默认 172 测试 + 8 ml 测试通过。`Zone.Identifier` 视为多余附件，不作为阻塞项。T16（标注页与三桶分拣页拆分）已登记待实现。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-27）：T1 到 T9、F1 到 F4、T10、T11（代码与基线分析，待用户受控生成批次验证）、T12（含剩余增强）、T13（含 R1-R4 与 `/legacy` 清理）均已完成；172 默认 + 8 ml 测试通过。T12 真实浏览器验收：共享 Playwright 1.66.1 + Chromium headless，10/10 场景在 `/` 与 `/review` 通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-static-report.md`；T11 基线证据见 `.omo/evidence/t11-prompt-analysis.md`；T13 静态审阅工作台已完成；T15 已完成：审阅模块原生并入 `/app#/review`，`/review`、旧 `workbench.html/css/js`、iframe 与 `/legacy`/旧 `_html_page` 已删除，`/app` 唯一入口、`/` 303 重定向到 `/app`；T12 10 场景与 T13 smoke 在 `/app` 原生路由通过，legacy API 写路由有操作审计，CLI conflicts 有写锁。T14 全部完成：T14A（eval、apply --undo）、T14B（增量缓存、variant 归属）、T14C（重复簇 report/TSV/API 与工作台簇视图、代表图/移 review、facets 多选筛选与 hash query/sessionStorage 状态、原图流式端点、灯箱、doctor/冷却缓存/配置页）与优化清单全部落地；真实 161 标签 `sieve eval` 证据写入 `.omo/evidence/t14-eval/`；T13 浏览器 smoke 扩展覆盖 eval、apply undo、lightbox、multi-filter、doctor 并通过；默认 172 测试 + 8 ml 测试通过。`Zone.Identifier` 视为多余附件，不作为阻塞项。T16（标注页与三桶分拣页拆分）、T17（架构优化与边界收敛）、T18（Docker 打包与部署）已登记待实现。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -1149,6 +1149,51 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 - 第 1 步只改测试/工具，可独立提交；第 2 步新增原生模块并切换 `review.js`，旧 `/review` 路由与静态文件保留，出问题可直接把 `review.js` 改回 iframe 或回滚该提交；第 3 步再删除旧路由与文件，失败回滚删除提交即可恢复，不影响 T12 API/数据。
 - 每步默认测试与浏览器 smoke 全绿后再进入下一步；T15 期间冻结审阅 UI 新功能，不混入 T14C 灯箱/动态筛选；不长期保留两套审阅实现，不把 `workbench.*` 作为后续 T14C 改动入口；不引入懒加载或构建链，模块体积小，先保证行为等价。
+
+## T17：架构优化与边界收敛（已登记，待实现）
+
+**定位**：在不引入数据库、前端框架或构建链的前提下，收敛当前本地单机架构的维护边界；与 T16 页面拆分协同，保持 CLI/API/文件状态兼容。
+
+1. **拆分 `triage_server.py` 路由与中间件职责**
+   - 将 `/api/state`、`/api/items`、`/api/fs/list`、`/api/thumb`、`/api/image`、`/api/jobs/*`、`/api/collect/*` 等拆入 `web/routes_*.py`；server 只保留启动、生命周期与路由装配。
+   - 中间件集中执行 `path_fields`/`confirm_field`/`dangerous`、allow-root、错误映射和审计；减少 handler 内重复校验。
+2. **统一路径与工作区抽象**
+   - 新增 `RuntimePaths`/`WorkspaceLayout` 统一计算 labels/images/buckets/meta/reports/cache/jobs/artifacts 路径；集中冻结判定、路径白名单与缓存目录保护。
+   - 在 T16 之后推进 `LabelWorkspace` 与 `ImageWorkspace` 路径独立，支持标签文件与图片目录分离；保留旧工作区兼容。
+3. **统一异常模型**
+   - 收敛 `ServiceError`、`TriageError`、`PromptAnalysisError`、`ModelError` 到统一 code/message/http_status/exit_code/field_errors/details 映射。
+   - 减少宽泛 `except Exception` 包装，只转换明确边界异常；新增错误目录回归测试。
+4. **统一 action/journal/undo 模型**
+   - 统一 action_id、type、before/after、batch_id、artifacts 结构；明确 label、move、collect、apply undo 的独立撤销语义。
+   - `label_and_move` 仅作为兼容组合动作；跨 labels 与文件移动的半成功/回滚测试。
+5. **统一缓存与 fingerprint 管理**
+   - 抽取共享缓存管理器和 model fingerprint，供扫描缓存、模型状态、doctor、缩略图复用；统一 schema 版本、锁、LRU、损坏清理。
+   - 避免 doctor/模型列表/annotation 检查重复哈希大文件，补缓存命中与失效测试。
+6. **前端公共模块与覆盖矩阵**
+   - 配合 T16 抽 `review-core.js` 等公共组件、统一 hash query/状态解析、表单字段尽量由 `REQUEST_SPECS` 驱动。
+   - 保留原生 HTML/CSS/ES modules，不引入 npm、构建链、CDN 或前端框架；补充 API 响应契约快照与 T12/T13/T14 回归。
+7. **测试分层**
+   - 固定纯单测、service 测试、HTTP/API 测试、Playwright smoke 四层；默认离线测试不依赖真实模型/浏览器。
+   - 验收：默认 `pytest` + `-m ml`、Node JS 单测、T13 smoke 通过；无行为回归、无新增运行时依赖；T16 完成后回归 8 页面。
+
+## T18：Docker 打包与部署（已登记，待实现，约 1 到 1.5 天）
+
+**定位**：让 `pattern-sieve` 可通过 wheel 打包并在 Docker 中运行本地 CLI/Web 工作台；保持默认安全边界（不公网暴露、不自动下载模型、不写入用户数据到镜像）。
+
+**前置修复**：
+- 修复 `pyproject.toml` package-data，使 wheel 包含 `static/*.html`、`static/*.css`、`static/*.js`、`static/pages/*.js`；构建后断言 wheel 内静态资源数量完整。
+- 为 `triage serve` 增加 `--host`/允许访问 host 或 public-port 配置；默认仍绑定 `127.0.0.1`，Docker 下可显式绑定 `0.0.0.0`，同时保持 Host/Origin/CSRF 校验，文档要求使用宿主机 loopback 端口映射（如 `-p 127.0.0.1:8765:8765`）。
+
+**Docker 方案**：
+- 基于 `python:3.12-slim`，非 root 用户运行并支持 UID/GID 匹配；默认只安装基础依赖，ML/OCR 作为可选 build arg/独立镜像，不安装 dev 依赖和 Playwright。
+- 入口 `sieve`，支持 `scan/apply/triage serve/models/doctor`；不把 token、annotation、模型、缓存或用户配置打进镜像。
+- 文档化 volume：项目工作区、`annotation`（labels/meta 可写，images 只读）、普通 `triage` 工作区、模型缓存（`~/.cache/pattern-sieve`）；尽量保持宿主机/容器相同绝对路径，避免 report/labels 路径失效。
+- 提供 Dockerfile 与可选 compose 示例；说明本地单用户安全边界，不默认暴露公网。
+
+**验收**：
+- wheel 构建后包含完整 `static/`；`sieve triage serve` 容器内可加载 `/app`、静态资源和 `/api/*`。
+- Docker 本地构建与 loopback 端口访问通过；Host/Origin/CSRF/allow-root 测试不回归；容器内 `sieve doctor` 可运行。
+- 默认测试仍不依赖 Docker；文档明确数据挂载、权限、模型缓存与离线使用方式。
 
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE.
