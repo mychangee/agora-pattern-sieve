@@ -1024,25 +1024,33 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 1. **新路由基线与行为矩阵（先做，不删旧页）**
    - 将 `.omo/tools/t12_live_browser.py` 从 `/review` 迁到 `/app` 路由，按场景映射：auth → `/app?token=` bootstrap；filters/single/batch/moves/conflicts/triage-mismatch → `/app#/review`；collect → `/app#/collect`；jobs → `/app#/scan`；picker → `/app#/scan` 与 `/app#/collect`。
    - 先在 `/app#/review` 仍用 iframe 跑通 10/10 场景，确认 `/app` 侧栏、hash 路由、滚动与 `#review-workbench-frame` 选择器都稳定；新截图/结果写 `.omo/evidence/t12-live-app-*`，保留旧 `/review` 证据。
+   - **先补新页面 parity 缺口（已核对代码）**：
+     - `/app#/scan` 当前没有旧工作台 `#use-report`“用此报告预览采集”链路，`t12_live_browser.py` 的 jobs 场景依赖它；在扫描页补跨页动作，跳 `#/collect` 并预填 report 路径（hash query 或 sessionStorage 均可），保留旧任务完成后的提示与按钮语义。
+     - `/app#/collect` 字段为 `col-*`，提交/撤销前要求勾选 `col-yes`，旧场景依赖 `#report-path`、`#undo-batch` 与直接确认；统一 canonical 行为并更新场景，不削弱确认与撤销安全边界。
+     - `/app` picker 当前只有精简版，缺旧 workbench 的 `#picker-crumbs`、`#picker-truncated`、`#picker-hint` 与 `data-picker` 语义，T12 picker 场景使用 `#picker-crumbs`；补齐共享 picker 能力或明确替代行为并同步测试，保留目录/文件/新建子目录/越界错误检查。
    - 建立 T12 控件/快捷键/错误码与 `/app` 页面的对照清单，确认新扫描页覆盖旧扫描 tab 的启动/取消/任务恢复/用此报告，新采集页覆盖预览/确认复制/撤销批次，picker 覆盖目录/文件/新建子目录/越界错误。
 
 2. **原样拆出审阅模块并接入 `/app#/review`（旧 `/review` 暂留回退）**
    - 把审阅卡片、筛选/搜索/分页、快捷键、批量标注、冲突页、三桶移动、撤销与状态轮询提取为 `/app` 原生 ES 模块与独立 CSS，直接挂到 `review.js`，去掉 iframe；保留原有 DOM id/class 作为兼容契约，直到浏览器场景通过。
-   - **CSP 与样式隔离**：旧 workbench 的 inline `style=` 属性不能带入 `/app`（`style-src 'self'`），全部改为静态 CSS class/变量；模块 CSS 作用域限制在审阅根节点，避免污染侧栏和表单；验证脚本设置 `element.style.*` 在 CSP 下可用或在 Playwright 中改为 class 切换。
-   - **生命周期与事件**：模块 `render` 返回 cleanup，路由切换时清理定时器、轮询、事件监听与进行中的请求；快捷键只在审阅路由生效，输入框、textarea、select、按钮、dialog 或 contenteditable 聚焦时不触发；保留 `G/B/U/Z`、方向键、冲突弹窗、409 重载与 `REVISION` 行为。
-   - **共享前端边界**：优先复用 `/app` 的 `api.js`、错误与 401/409/field_errors 处理、`jobs.js` 轮询和 CSRF meta；保留旧 workbench 使用的 localStorage job 恢复键或做兼容读取，避免刷新丢失任务；不复制第二套 fetch/错误解析。
+   - **CSP 与样式隔离**：旧 workbench 的 inline `style=` 属性不能带入 `/app`（`style-src 'self'`），全部改为静态 CSS class/变量；`workbench.css` 与 `styles.css` 的 `.card`、`.row`、`.field`、`.muted`、`.error`、`.grid`、`body`、`button`、`h1` 等选择器语义不同，必须全部限定在审阅根节点下或改独立命名空间，禁止全局覆盖；用 Playwright 检查其它 6 个 `/app` 页面在加载审阅页前后样式不变，并验证脚本设置 `element.style.*` 在 CSP 下可用或改为 class 切换。
+   - **重复 ID 与 picker 统一**：`index.html` 已有 `#picker-dialog`、`#picker-list`、`#picker-jump` 等，旧工作台 HTML 也有同组 ID；迁移时删除工作台自带的 picker 标记与实现，统一复用 `/app` 的 `picker.js`，先补齐 parity 缺口。检查 `#toast` 等其它 ID 无重复后再挂载模块。
+   - **生命周期与事件**：模块 `render` 返回 cleanup，路由切换时清理定时器、轮询、事件监听、dialog 与 `AbortController` 进行中的请求；快捷键只在审阅路由生效，输入框、textarea、select、按钮、dialog 或 contenteditable 聚焦时不触发；保留 `G/B/U/Z`、方向键、冲突弹窗、409 重载与 `REVISION` 行为。测试连续切走再切回两次，确认无重复监听、重复提交或轮询泄漏。
+   - **状态与兼容读取**：`workbench.js` 的全局 `REVISION`/全局函数改为模块状态或 DOM data 属性，`t12_live_browser.py` 的等待逻辑同步更新；localStorage 的 `sieveJob` 与 `sieveJob:scan` 做兼容读取与键名隔离，避免旧任务恢复丢失或串到新扫描页。
+   - **共享前端边界**：优先复用 `/app` 的 `api.js`、错误与 401/409/field_errors 处理、`jobs.js` 轮询和 CSRF meta；旧 workbench 的 `REVISION`/本地状态保留兼容映射；不复制第二套 fetch/错误解析。
+   - **DOM/行为契约清单**：迁移前从旧 `workbench.html` 与 JS 提取关键 ID/动作并做自动检查（Node/静态测试或 Playwright 断言），至少覆盖 `select-filtered`、`invert-page`、`clear-selection`、批量标注/三桶移动、冲突页、`undo`、labels 导出、`G/B/U/Z` 与方向键、picker、`use-report` 与 409 重载。
    - 旧工作台扫描/采集 tab 不进入模块；需要跳转时用 `/app` 路由 (`#/scan`、`#/collect`)，保留"用此报告预览采集"等跨页动作通过 URL/hash 或本地状态衔接。
 
 3. **切换、删除旧路由与清理命名**
    - `/app#/review` 原生模块通过 10/10 T12 场景与 T13 smoke 后，再删除 `/review` 路由、`workbench_document`、`WORKBENCH_CSP`、`static/workbench.html|css|js`、iframe 与 `.workbench-frame`；`/` 继续 303 到 `/app`，未知 `/review` 与旧静态文件返回 404。
    - 保留并继续测试 T12 API 契约：`/api/state|items|action|undo|conflicts*|collect/*|fs/list|thumb/*|labels/export`；不改变状态格式、操作审计与安全边界；在 `test_t12_api_contract.py` 覆盖新模块实际调用的全部端点。
    - 清理 `ui_coverage.py` 的 `ui_page: "legacy"`、`legacy-label`、`legacy-conflicts` 命名，改为实际 `/app` 页面映射；移除 `test_t13_coverage.py` 的 `legacy` 特例并校验覆盖矩阵仍完整；`_record_legacy_operation` 可重命名但审计参数脱敏/保留上限不变。
-   - 更新 `tests/test_triage_fs.py` 的页面契约到新审阅模块（picker 字段与 `PICKER_FIELDS` 仍在模块内），更新 `test_triage_server.py`/`test_triage_enhancements.py` 中 `/review` 响应断言为 `/app` 壳 + 模块文件；`t13_live_browser.py` 去掉直接访问 `/review`，改为断言 `/app#/review` 无 iframe、卡片与关键交互存在。
+   - 更新 `tests/test_triage_fs.py` 的页面契约到新审阅模块（picker 字段与 `PICKER_FIELDS` 仍在模块内），新增 `/review`、`/static/workbench.html|css|js` 返回 404 断言；更新 `test_triage_server.py`/`test_triage_enhancements.py` 中 `/review` 响应断言为 `/app` 壳 + 模块文件；`t13_live_browser.py` 去掉直接访问 `/review`，改为断言 `/app#/review` 无 iframe、单 picker dialog、卡片与关键交互存在。
    - 更新 README、AGENTS、T13/T15 状态与证据说明；grep 确认无 `/review`、`workbench.*`、`ui_page: "legacy"`、`.workbench-frame` 残留引用（历史计划文本除外）。
 
 **验收门槛**：
 
-- **行为回归**：T12 10 场景全部在 `/app` 路由通过（审阅、批量、快捷键、冲突 409、三桶移动、undo、扫描 job、采集 preview/commit/undo、picker），零 pageerror/console error、零外网；其中快捷键需验证输入框聚焦不误触、路由切走再回来无重复监听/定时器泄漏。
+- **行为回归**：T12 10 场景全部在 `/app` 路由通过（审阅、批量、快捷键、冲突 409、三桶移动、undo、扫描 job 与 use-report、采集 preview/commit/undo、picker），零 pageerror/console error、零外网；其中快捷键需验证输入框/dialog 聚焦不误触、路由切走再回来无重复监听/定时器泄漏；`/app#/review` 在 1024/1280 宽度关键控件可见且不与 topbar 重叠。
+- **Parity 与布局**：新扫描页具备“用此报告预览采集”链路，新采集页提交/撤销确认完整，共享 picker 覆盖目录/文件/新建子目录/越界错误；审阅模块加载前后其它 6 个 `/app` 页面样式无回归；`/app` DOM 中 picker 等关键 ID 不重复。
 - **安全与 CSP**：`/app` 仍为 `script-src 'self'`、`style-src 'self'`，审阅模块无 inline `style=`/inline script；CSRF、401、409 revision、field_errors、allow-root、冻结 annotation 只读与操作审计测试通过。
 - **删除完整**：`/review` 与 `workbench.html/css/js` 返回 404 且无引用；`/app#/review` 无 iframe；扫描/采集只有 `/app#/scan` 与 `/app#/collect` 单一入口；覆盖矩阵无 `legacy` 特例；`test_t12_api_contract.py` 不变。
 - **测试与证据**：默认 `pytest` + `-m ml`、Node 单测、`node --check`、T13 smoke 与 T12 10 场景全部通过；新证据写入 `.omo/evidence/t12-live-app-*` / `.omo/evidence/t13-live-*`。
@@ -1050,7 +1058,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 **交付顺序与回退**：
 
 - 第 1 步只改测试/工具，可独立提交；第 2 步新增原生模块并切换 `review.js`，旧 `/review` 路由与静态文件保留，出问题可直接把 `review.js` 改回 iframe 或回滚该提交；第 3 步再删除旧路由与文件，失败回滚删除提交即可恢复，不影响 T12 API/数据。
-- 每步默认测试与浏览器 smoke 全绿后再进入下一步；不长期保留两套审阅实现，不把 `workbench.*` 作为后续 T14C 改动入口。
+- 每步默认测试与浏览器 smoke 全绿后再进入下一步；T15 期间冻结审阅 UI 新功能，不混入 T14C 灯箱/动态筛选；不长期保留两套审阅实现，不把 `workbench.*` 作为后续 T14C 改动入口；不引入懒加载或构建链，模块体积小，先保证行为等价。
 
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE.
