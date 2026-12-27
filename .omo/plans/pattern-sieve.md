@@ -956,16 +956,24 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 **跨任务约束（审阅补充）**：
 
 - **T15 是 T14C 硬前置**：T15 完成并提交原生审阅模块后，再做重复簇 UI、灯箱和动态筛选；不要在旧 `workbench.*` 上新增功能。
-- **T13 coverage 同步**：T14 新增的 CLI 命令与选项（`eval`、`doctor`、`doctor --root/--config/--strict`、`apply --undo`、`scan --cache-dir/--no-cache/--refresh`、可选缓存容量选项、`compare --before-variants/--after-variants`）必须同步更新 `ui_coverage.py` 的 `REQUEST_SPECS`、`COMMAND_PAGES`、`COMMAND_ENDPOINTS` 与对应页面 `data-cli-command`/`data-cli-option` 标记或页面控件；`test_cli_compat.py` 的 help/默认值/退出码基线同步更新。不能只加 CLI 导致 T13 默认测试失败。
+- **T13 coverage 同步**：T14 新增的 CLI 命令与选项（`eval`、`doctor`、`doctor --root/--config/--strict`、`apply --undo`、`scan --cache-dir/--no-cache/--refresh/--cache-max-mb`、`compare --before-variants/--after-variants`）必须同步更新 `ui_coverage.py` 的 `REQUEST_SPECS`、`COMMAND_PAGES`、`COMMAND_ENDPOINTS` 与对应页面 `data-cli-command`/`data-cli-option` 标记或页面控件；`test_cli_compat.py` 的 help/默认值/退出码基线同步更新。不能只加 CLI 导致 T13 默认测试失败。
 - **API 兼容**：`/api/items` 顶层字段已被 `test_t12_api_contract.py` 精确断言，动态筛选不能往它硬塞字段；新增只读 `/api/facets`（或等价独立接口）和原图端点，保留旧 `filter` 语义与 T12 契约。
 - **证据边界**：真实 161 标签与真实 report 只写入 `.omo/evidence/t14-*`，单元测试只用合成夹具，默认测试不联网、不依赖模型。
+- **T13 页面映射已定案**：`eval` 放审阅页 CLI 工具区的独立 eval 表单；`doctor` 放配置与关于页；`apply --undo` 放归档搬运页；`scan --cache-dir/--no-cache/--refresh/--cache-max-mb` 放扫描页；`compare --before-variants/--after-variants` 放提示词页 compare 表单；所有新选项补 `data-cli-command`/`data-cli-option` 标记与行为测试。
+- **已定案（按审阅建议锁定）**：
+  - `apply --undo` 保留在 `sieve apply`，`report` 与 `--dest` 改为可选并做互斥校验；新 mapping 增加 `sha256` 列；旧 mapping 无 hash 默认拒绝，只有显式 `--allow-unverified` 才允许并警告；partial mapping 默认拒绝，需显式 `--allow-partial`。
+  - 重复簇不新增 `duplicate` 桶，UI 只提供簇视图与把其余成员移到 `review`；不新增 `report.md`，簇写 `report.json`、`review.html` 与独立 `duplicates.tsv`，不改旧 `report.tsv` 表头。
+  - variant 归属采用 sidecar mapping 文件，不改 `labels.tsv` 列；`compare` 用显式 `--before-variants/--after-variants` 或 labels 同目录 `variant-map.jsonl` 读取。
+  - 缓存采用逐维度 pre-finish 缓存 + 跨图 `finish_batch` 重跑；`--refresh` 忽略读取但写入新结果，`--no-cache` 不读不写，默认 `--cache-max-mb 512`，写入/启动时按 LRU 清理缓存目录文件。
+  - 动态筛选状态以 `#/review?...` hash query 为主，复杂状态用 sessionStorage 兜底；原图端点固定 `GET /api/image/<filename>`；facets 固定 `GET /api/facets`。
+  - doctor 固定独立 `GET /api/doctor`，不扩展 `/api/about`；`sieve doctor --root` 默认当前目录，`--config` 默认 `<root>/sieve.toml`（存在时）否则默认配置。
 
 ### 1. `sieve eval`：人工标签评估机器 verdict 与阈值
 
 - 输入：`report.json`（可多份合并）+ `labels.tsv`（含版本 manifest 校验），标签读取复用 `labels.py` / `prompt_analysis.load_labels_for_analysis`；多 report 合并复用 `load_report_images` 的 sha 去重、ambiguous、sha mismatch、no_prompt 口径；支持 `REPORT...`、`--splits`、`--labels`、`--config`（可选，应用当前 TOML 阈值后对可重算阈值做说明）、`--out`（默认 `sieve-eval-out`）、`--min-support`。
 - **指标口径写清**：人工 good/bad 与机器 keep/review/reject 的三类混淆矩阵；人工 review 与未标注行排除并列出计数；明确正类为 bad，同时输出 `reject` 单独与 `reject+review` 两种 bad 检出口径，以及 good 保留率、precision/recall、keep/review/reject 分布和 Wilson CI，避免“good/bad precision/recall”歧义。
 - 每个维度/flag 对人工 bad 的命中率、误杀 good 率、precision、冲突标记（复用 T11 统计口径），按 source / split 分层并标记样本不足与来源混杂。
-- 对可由 report measures 重算的阈值（至少 aesthetic 阈值、density/edge 等已有 measures 阈值，具体以 report measures 可得项为准）做 sweep，输出每个候选阈值的人工 good/bad 结果；复用现有维度/共享判定逻辑，不重写一套阈值实现；无法从 report 重算的维度只做诊断并明确说明，不伪造结果。
+- 对可由 report measures 重算的阈值做 sweep，输出每个候选阈值的人工 good/bad 结果；复用现有维度/共享判定逻辑，不重写一套阈值实现。支持列表按现有 `DEFAULT_CONFIG` 固定：semantic 的 `aesthetic_threshold/aesthetic_fail_threshold/clip_threshold`（需对应 measures），technical 的 `luma_std_fail/hist_peak_fail/low_contrast_warn/blur_p99_warn/dark_clip_warn/bright_clip_warn/noise_warn`，layout 的 `frame_strength_min/frame_strong_min/ring_max/thin_border_ring_max/seamless_warn/sparse_coverage_warn/center_min_warn/corner_min_warn/scatter_entropy_warn/gradient_warn`；palette/duplicates 等依赖 artifacts 或跨图信息，无法从 report measures 重算的只做诊断并明确说明，不伪造结果。
 - 支持对比当前 `sieve.toml` 与默认配置下的判定变化（若 `--config` 提供），只建议不改配置。
 - 产物：`eval.json` / `eval.tsv` / `eval.md`（原子写，schema_version、输入 revision/hash、config_hash、summary、confusion、flags、features、threshold_sweep、warnings）。真实 161 标签运行结果只写入 `.omo/evidence/t14-eval/`。
 - 测试（合成夹具）：混淆矩阵/两种 bad 口径/指标/Wilson CI、多 report 合并、标签口径（review/未标注排除）、manifest 校验、sha mismatch/unmatched/no_prompt、阈值 sweep 边界、确定性输出、CLI 与 service 测试。
@@ -973,8 +981,8 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 ### 2. `sieve apply --undo mapping.tsv`：搬运回滚
 
-- 复用 `mover.py` 的 SHA-256 校验和不覆盖原则；**CLI 签名先解决兼容冲突**：现有 `apply` 的 `report` 位置参数与 `--dest` 都是必填，需明确改为 undo 时可选并互斥校验，或新增独立的 `apply-undo` 命令；同步 `ApplyRequest`、`test_cli_compat.py` 与 T13 coverage / apply UI 入口。
-- **mapping.tsv 哈希缺失**：当前 `write_mapping` 只写 `source/target/verdict/dimensions/codes/reasons`，没有 sha256。新批次 mapping 增加图片 hash 列（如 `sha256` 或 `source_sha256/target_sha256`）；旧批次无 hash 时明确策略：拒绝 undo，或要求显式 `--allow-unverified` 并警告，不能静默视为已验证。说明 `mapping.partial.tsv`（取消/部分失败批次）是否允许 undo。
+- 复用 `mover.py` 的 SHA-256 校验和不覆盖原则；`sieve apply --undo MAPPING [--yes]` 保留在现有 `apply` 命令：`report` 与 `--dest` 改为可选且与 `--undo` 互斥校验；同步 `ApplyRequest`、`test_cli_compat.py` 与 T13 coverage / apply UI 入口。
+- **mapping.tsv 哈希缺失**：当前 `write_mapping` 只写 `source/target/verdict/dimensions/codes/reasons`，没有 sha256。新批次 mapping 追加 `sha256` 列（apply 前记录的文件内容 hash，move 后目标仍须一致）；旧批次无 hash 默认拒绝 undo，只有显式 `--allow-unverified` 才允许并输出警告；`mapping.partial.tsv` 默认拒绝，需显式 `--allow-partial` 并同样做全量预检。
 - 预检状态机：目标存在且源不存在为待回滚；目标缺失且源存在且 hash 一致视为已完成可跳过；目标/源同时存在、hash 不一致、原位置被占用、目标缺失且源缺失均列出冲突；先全量预检，任一活动冲突整批拒绝，不留半搬状态，再执行整批搬运。
 - 只把文件从目标搬回 source，不删除任何文件；校验源/目标路径合法性与冻结目录保护，避免任意 mapping 把文件搬出预期目录或搬入 annotation；重复执行只处理已完成项并提示状态。
 - `--yes` 前默认 dry-run 预览回滚计划；不修改 `report.json` 或原始 `mapping.tsv`；回滚结果写 `apply-undo` 日志或 mapping `.undo.jsonl`，并记录失败原因。
@@ -984,7 +992,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 - **缓存层级**：只缓存 `pipeline.py` 中 `measure` / `measure_batch` 产出、`finish_batch` 之前的单图 `DimensionResult`；每次扫描仍对完整记录集重新执行 batch 维度合并与 `finish_batch`（duplicates 跨图聚类、semantic `clip_percentile/clip_z` 与 flag 不能在缓存里固化，否则会重复或丢失跨图结果）。
 - **序列化与版本**：duplicates artifacts 含 numpy `zsig`/`mean_rgb`，不能直接 JSON 落盘；定义版本化缓存 schema 与 artifacts 序列化（数组/数值转 JSON 可表示类型或受控 base64），缓存项带 `cache_schema_version`、算法/维度实现版本（没有维度 `.version` 时用共享算法版本常量），损坏/不兼容自动忽略重建。
-- **key 与失效**：key 包含文件绝对路径、size、mtime_ns、实际文件 sha256、config_hash、模型 manifest hash；仅 `model_manifest_hash()` 不足时补充启用模型实际文件 hash/验证状态，模型文件变化或 OCR extra 变化自动失效。`--no-cache` 不读不写，`--refresh` 忽略旧缓存但写入新结果，默认容量上限与清理策略明确并只清理缓存文件。
+- **key 与失效**：key 包含文件绝对路径、size、mtime_ns、实际文件 sha256、config_hash、模型 manifest hash 与启用模型实际文件 hash/验证状态（含 OCR extra 变化），模型文件变化自动失效；`--no-cache` 不读不写，`--refresh` 忽略旧缓存但写入新结果，默认 `--cache-max-mb 512`，写入/启动时按 LRU 清理缓存目录文件，只清理缓存文件。
 - 缓存目录默认 `~/.cache/pattern-sieve/scan-cache`，支持 `--cache-dir`；CLI/UI scan 共用并暴露到扫描页高级选项/T13 coverage。缓存不写 `annotation/`，不进入 git；不在扫描源目录内默认创建 meta/隐藏文件。
 - 并发扫描同一缓存目录用跨进程锁/临时文件原子写，避免损坏；进度仍按扫描图片总数显示；`should_cancel` 检查缓存路径与 normal 路径；缓存命中仍重新生成 report 并校验文件存在。
 - 测试：缓存命中跳过测量（fake/计数器）、批量维度 finish_batch 不重复、文件 mtime/sha/config/model 变化失效、损坏/旧 schema 缓存重建、`--no-cache/--refresh`、容量清理、并发写缓存不损坏、报告输出与原扫描一致、离线默认测试无模型依赖。
@@ -992,31 +1000,31 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 ### 4. 重复簇工作流
 
 - **数据结构**：当前 `duplicates.finish_batch` 只返回每图 flags（evidence 含 `cluster` 名称、`representative`、最小 `dhash/color_delta/zmad`），`pipeline.py`/`model.py`/`report.py` 没有簇结构。先定义 `duplicate_clusters` schema（cluster_id、representative、members、精确/近似、成员间距离或可得的 min 距离、成员 sha 是否相同），并决定扩展 `finish_batch`/DimensionResult 或从 flags evidence 派生；不把 numpy artifacts 写进 report。
-- **输出面**：现有 `report.py` 只写 `report.json/report.tsv/review.html`，没有 `report.md`。要么把 `duplicate_clusters` 加入 JSON/TSV/HTML 并修正计划措辞，要么在 T14 明确新增 `report.md`；工作台 `_parse_report_file`/API 需要读取或提供簇数据（可用独立只读簇接口或 item 附加字段，不破坏 `/api/items` 顶层契约）。
+- **输出面（已定案）**：现有 `report.py` 只写 `report.json/report.tsv/review.html`，不新增 `report.md`；`duplicate_clusters` 写入 `report.json` 顶层（由 `duplicates.py` 共享 cluster 构建函数从 records/artifacts 计算，不把 numpy 写进 report），`review.html` 增加簇展示/筛选，另写独立 `duplicates.tsv`，不改旧 `report.tsv` 表头；工作台通过新增只读簇接口或 item 附加字段读取，不破坏 `/api/items` 顶层契约，`_parse_report_file` 兼容旧 report；补 report schema 向后兼容测试。
 - **代表图与移动**：UI 显示簇 ID、代表图、成员、距离/精确重复；允许人工改选代表图，把其余成员批量移到 `review` 或独立桶；冻结 annotation 只能标注不能移动，普通 triage 工作区继续走现有批量移动/undo/WAL；不自动删除。
-- **桶模型决策**：`triage.py` 的 `BUCKETS` 固定 `keep/review/reject`，新增 `duplicate` 桶会影响 `move_items`、`BUCKET_LABEL/LABEL_BUCKET`、冲突解决、CLI `--to`、UI 按钮和导出验证集。建议 T14 先只提供簇视图 + 人工把其余成员移到 `review`（不改桶模型）；若必须独立 `duplicate` 桶，单列改动清单、迁移与兼容测试。
+- **桶模型决策（已定案）**：不新增 `duplicate` 桶，保持 `BUCKETS = keep/review/reject`；T14 只提供簇视图与把非代表成员人工移到 `review`，复用现有批量移动/undo/WAL，冻结 annotation 仍只读。
 - 测试：合成近重复/精确重复簇、代表图改选、移动/undo、冻结拒绝、无簇空状态、簇字段与 T12 API 兼容。
 
 ### 5. 提示词变体归属追踪
 
 - `prompt-variants` manifest 增加 `schema_version`、稳定 `variant_id`（由 prompt 内容 hash + transform 生成，不依赖会随 base 选择/顺序变化的 `base_id` 序号）与 prompt 文件 hash；保留旧 manifest 读取兼容。
-- **持久化方案定案**：`labels.py` 当前固定列没有 `variant_id`，`labels.tsv` 加列会影响旧 TSV/导入/导出/测试；放 import-log 又会让独立 `compare` 读不到。计划需选定单一权威存储：可选 `variant_id` 列并做 schema/迁移兼容，或固定 sidecar mapping 文件（按 sha256/filename 归属）并在 compare 显式读取；不要同时依赖两套来源。
+- **持久化方案（已定案）**：不改 `labels.tsv` 固定列，采用 sidecar `variant-map.jsonl`（字段至少 `variant_id/filename/sha256/source/prompt_file/prompt_file_sha256`，按 sha256 优先、filename 兜底）；`compare` 支持 `--before-variants/--after-variants` 显式路径，也支持 labels 同目录自动读取 `variant-map.jsonl`，缺失时退化为整体并警告。
 - 导入入口明确：`sieve triage import` / `import-labels` / 扫描导入如何用 manifest 或 sidecar 记录 `variant_id`，不污染 `note` 与人工 `label`；处理重复 prompt 去重、skipped variant、同图多 variant、variant 缺失。
 - `sieve compare` 新增 `--before-variants` / `--after-variants` 或从统一 mapping 读取归属，按 variant 分组输出人工 good 率、样本量与 Wilson CI；无归属时退化为整体对比并警告；同步 `CompareRequest`、prompt UI、T13 coverage。
 - 测试：manifest 解析与稳定 ID、归属写入/读取、compare 按 variant 分组、缺失/重复归属处理、T11 现有测试回归。
 
 ### 6. 工作台大图预览与动态筛选（T15 后实施）
 
-- **动态筛选 API**：新增只读 `/api/facets`（或等价接口）返回当前 report/labels 可用的 flag code、verdict、split、source、bucket、冲突类型；`/api/items` 保留旧 `filter` 语义，新增多值筛选参数并定义语义（同组 OR、组间 AND）；不改变 `/api/items` 顶层响应键，保持 `test_t12_api_contract.py` 通过。
-- **状态保持**：当前审阅工作台 filter/query/sort 只在内存，没有 URL/hash 状态；明确采用 `#/review?filter=...` hash query 或 sessionStorage，刷新/返回可恢复，并与分页兼容。
-- **灯箱与原图**：现有 `/api/thumb/<filename>` 只有 160px 缓存图，需新增受 allow-root、符号链接和大小/像素限制保护的只读原图端点（如 `GET /api/image/<filename>`），校验 MIME/缺失/越界并复用 `find_image`；不复制图片、不写 `annotation/`。灯箱支持上一张/下一张、Esc/左右键，键盘事件优先于 `G/B/U/Z`，加载失败有友好提示。
+- **动态筛选 API**：固定新增只读 `GET /api/facets` 返回当前 report/labels 可用的 flag code、verdict、split、source、bucket、冲突类型；`/api/items` 保留旧 `filter` 语义，新增多值筛选参数并定义语义（同组 OR、组间 AND）；不改变 `/api/items` 顶层响应键，保持 `test_t12_api_contract.py` 通过。
+- **状态保持（已定案）**：当前审阅工作台 filter/query/sort 只在内存；采用 `#/review?filter=...` hash query 为主状态并与分页兼容，复杂筛选/滚动位置用 sessionStorage 兜底，刷新/返回可恢复。
+- **灯箱与原图**：现有 `/api/thumb/<filename>` 只有 160px 缓存图，固定新增受 allow-root、符号链接和大小/像素限制保护的只读 `GET /api/image/<filename>`，校验 MIME/缺失/越界并复用 `find_image`；不复制图片、不写 `annotation/`。灯箱支持上一张/下一张、Esc/左右键，键盘事件优先于 `G/B/U/Z`，加载失败有友好提示。
 - 大图与动态筛选沿用 T15 后的 `/app` 原生审阅模块，API 只读；默认测试覆盖 API/JS 契约，真实浏览器 smoke 走共享 Playwright，缺浏览器记录跳过。
 - 测试：facets 动态发现、多选组合筛选、分页/状态恢复、灯箱状态与键盘优先级、越界/缺失原图错误、T12/T15 工作台回归。
 
 ### 7. `sieve doctor` 环境与数据诊断
 
 - 新命令检查 Python 版本、依赖（Pillow/numpy/可选 ML/OCR）、模型 manifest 与缓存文件哈希、OCR 资源、磁盘空间、`sieve.toml` 合法性与 hash、annotation labels/images sha 一致性、冲突计数、allow-root 权限、Playwright 工具是否可用（仅提示，不作为运行依赖）；明确 `--root`、`--config`、`--strict` 参数和默认检查目录。
-- **性能边界**：`/app` 加载会调用 `/api/about` 取版本，不要把昂贵的模型哈希/磁盘/annotation sha 扫描塞进 `/api/about`；新增 `/api/doctor` 或 `/api/about?diagnostics=1` 并缓存，`/api/about` 保持轻量；配置与关于页展示诊断摘要并纳入 T13 coverage。
+- **性能边界（已定案）**：`/app` 加载会调用 `/api/about` 取版本，不要把昂贵的模型哈希/磁盘/annotation sha 扫描塞进 `/api/about`；固定新增独立 `GET /api/doctor` 并缓存，`/api/about` 保持轻量；配置与关于页展示诊断摘要并纳入 T13 coverage。
 - 输出分级 `ok / warn / error` 中文原因与建议命令；明确判级（缺可选 OCR/Playwright 为 warn，标签 sha/结构破坏为 error，模型缺失按运行必要性分级）；退出码：全部 ok 0，有 warn 0（`--strict` 非零），有 error 1；只读检查，不自动修复、不下载模型、不改配置或标注。
 - 测试：正常/缺配置/模型哈希错误/标签 sha 不一致/磁盘或权限异常/Playwright 缺失合成场景；不访问网络；`/api/doctor` 不阻塞 `/api/about`。
 
