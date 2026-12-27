@@ -776,36 +776,37 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 **R1 行为覆盖与并发锁（约 1 天）**
 
 - `tests/test_cli_compat.py`：记录所有命令 `--help` 选项、默认值、成功输出关键字与失败退出码的关键快照；`service` 默认值 vs Typer 默认值自动比对（api_only 字段除外）。
-- 覆盖矩阵从“存在性”升级为“行为性”：表驱动测试为每个非 api_only 选项发送一个非默认值，走 service/API/CLI 断言真正影响请求或校验；`path=True` 字段从 dataclass metadata 推导并注入路由 `path_fields`，自动测试每个声明路径字段越界/符号链接返回 403/400；请求大小上限（config_text/base prompt/reports/filenames）覆盖 413/400。
+- 覆盖矩阵从“存在性”升级为“行为性”：表驱动测试为每个非 api_only 选项发送一个非默认值，走 service/API/CLI 断言真正影响请求或校验；同时断言 API 响应包含预期字段、`exit_code`、错误 `code/http_status/field_errors`；`path=True` 字段从 dataclass metadata 推导并注入路由 `path_fields`，自动测试每个声明路径字段越界/符号链接返回 403/400；请求大小上限（config_text/base prompt/reports/filenames）覆盖 413/400。
 - CLI `triage import / move / import-labels / export-labels / export-validation / verify-validation / migrate-annotation` 改调 `service_triage`（保持输出/退出码兼容）；legacy 页面路由与 CLI 共用同一锁规则。
-- **操作锁全覆盖**：`OperationLock` 用于 service_triage 所有写操作、collect commit/undo、T12 legacy collect/conflict resolve/action/import 等写路由（或迁移这些路由到 service）；锁顺序固定 `OperationLock -> TriageStore.lock`；scan 源共享锁；apply/dest、triage workspace、collect annotation 独占锁；冲突返回 409 `workspace_busy`；不可对扫描源目录创建 meta/隐藏文件（非 workspace 源用 cache 锁路径）。
+- **操作锁全覆盖**：提供统一 `@workspace_operation(root_arg, mode)` / helper（自动解析目标 root、按 `exclusive|shared` 取锁并保证释放），service_triage 所有写操作、collect commit/undo、T12 legacy collect/conflict resolve/action/import 等写路由全部走同一封装（或迁移到 service）；锁顺序固定 `OperationLock -> TriageStore.lock`；scan 源共享锁；apply/dest、triage workspace、collect annotation 独占锁；冲突返回 409 `workspace_busy`；不可对扫描源目录创建 meta/隐藏文件（非 workspace 源用 cache 锁路径）。
 - 并发测试：CLI+API 同时写同一 workspace 一个成功一个 409；scan 与 apply/collect 同源冲突；job 启动前复验路径；重复锁释放/异常释放；无死锁。
 - 静态 JS 增加 Node 内置 test runner 单测（无第三方依赖）：`esc()`、路由解析/序列化、job 进度格式化、artifact URL、表单值转换；现有 `node --check` 保留。
 
 **R2 Apply job、产物与审计（约 0.5 到 1 天）**
 
 - `service_apply.execute_apply` 增加可选 `progress(done,total,label)` 与 `should_cancel()`；在移动每个文件前后检查取消；取消/失败写 `mapping.partial.tsv`，保留已完成文件并返回 `partial=true`/已完成 mapping artifact，不删除目标。
+- **prompt-report 中途进度/取消**：`build_prompt_report` 增加向后兼容的可选 `progress`/`should_cancel` 回调，在 join、分组统计、输出阶段检查；Job 取消/失败明确 `partial` 与已生成文件状态，不把取消写成 done，测试中途取消。
 - `JobManager` 增加 kind `apply`（`/api/jobs/apply`）：请求含 report/dest/verdict/yes/plan_hash/timestamp；服务端强制 confirm + plan_hash；进度单位 `files`；取消时停止后续文件并保留 partial 结果；旧 `/api/apply/commit` 同步端点保留用于兼容/测试，UI 改用 job 并显示进度/取消/部分成功。
 - 预览响应限制：`/api/apply/preview` 默认只返回前 200 条 moves + `truncated/total`，完整计划可下载/登记为 artifact（或明确说明总条数），避免大报告撑爆浏览器。
 - **模型列表性能**：`model_status` 当前每次对全部缓存模型文件做 SHA-256，本机实测约 10 秒；UI 打开模型页会明显阻塞。增加按 `(path, size, mtime_ns)` 的进程内/持久化校验缓存，`--verify` 仍重新计算，缓存失效或缺失时回退；模型列表首屏不阻塞其它请求，测试缓存命中与文件变化失效。
 - **ArtifactRegistry 补登记**：collect commit 的 report subset、export-validation 的 manifest/labels/README/index、export-labels 的 out 文件、prompt sync 输出（已有）统一在 server 上下文登记；仍遵守 CLI 默认不写 registry、缺失/变化 410、attachment 下载。
-- **操作审计**：server 上下文同步写操作追加 `meta/operations.jsonl`（ts/kind/params 摘要/exit_code/artifact_ids，脱敏，最多 500 条）；CLI 默认不写；测试脱敏、轮转、并发追加不撕裂。
-- 请求上限/缓存：`/api/about` schema 只读缓存；jobs/artifacts 列表上限；artifact registry 并发写/损坏容错补测；config preview 不写文件测试。
+- **操作审计**：server 上下文同步写操作追加 `meta/operations.jsonl`（ts/kind/params 摘要/exit_code/artifact_ids，脱敏，最多 500 条）；CLI 默认不写；`operations.jsonl` 与 `artifacts.json` 的 read-modify-write 统一用 workspace 操作锁或专用文件锁保护，测试同时写、异常中断、脱敏、轮转（只清理旧日志/元数据，不删业务文件），并发追加不撕裂。
+- 请求上限/缓存：`/api/about` 合并重复的 `commands`/`schemas` 字段为一个 `commands` schema 并在进程内只读缓存；jobs/artifacts 列表上限；artifact registry 并发写/损坏容错补测；config preview 不写文件测试；静态 `/app` 样式迁到 CSS class 后收紧 `style-src 'self'`（旧 `/legacy` 独立 CSP）。
 
 **R3 前端状态与浏览器验收（约 0.5 到 1 天）**
 
 - 前端 `UIState`：各页面表单/筛选状态写入 hash query 或 sessionStorage，刷新/返回恢复；`setDirty` 接入表单输入，脏表单切换路由时提示；`api.js` 的 401 已停止轮询并显示会话横幅，补齐 409 时“数据已变化，重新载入”全局横幅/重试。
 - `JobTracker` 统一用于 scan/models/apply/prompt 页面，按 kind 保存最近 job id；404 清除本地 id 并提示；同一 job 不重复轮询；models fetch/apply job 进度使用 `progress_unit`（bytes/files/images）。
-- 表单错误从 `field_errors` 标到对应输入附近（至少顶部列出字段+消息），不只显示主 error；旧 `/` 页面不改。
-- 扩展 `.omo/tools/t13_live_browser.py`：真实 headless 场景覆盖 scan job 完整运行+报告 artifact 下载、apply job/同步预览+确认/取消或 partial、models list/verify（空目录）与本地 HTTP mirror 成功/失败/force 确认（不联网外网）、prompt-report job/variants/compare artifact 下载、triage 工具表单（export/verify/migrate/undo 选择）、XSS 恶意字符串渲染安全、artifact 410、1024 宽度关键控件、Tab/Escape 焦点；截图/结果更新 `.omo/evidence/t13-live-*`；仅缺浏览器记录跳过。
+- 表单错误从 `field_errors` 标到对应输入附近：`api.js` 给匹配 `[name=field]` 的控件加 `aria-invalid` 与字段下方消息 + 顶部摘要，不只显示主 error；旧 `/` 页面不改。
+- 扩展 `.omo/tools/t13_live_browser.py`：真实 headless 场景覆盖 scan job 完整运行+报告 artifact 下载、apply job/同步预览+确认/取消或 partial、models list/verify（空目录）与本地 HTTP mirror 成功/失败/force 确认（不联网外网）、prompt-report job/variants/compare artifact 下载、triage 工具表单（export/verify/migrate/undo 选择）、XSS 恶意字符串渲染安全、artifact 410、1024 宽度关键控件、Tab/Escape 焦点；截图/结果更新 `.omo/evidence/t13-live-*`；仅缺浏览器记录跳过；同时收紧 `/app` CSP `style-src 'self'`（移除内联 style 属性）。
 - 文档更新 README/AGENTS/计划，记录 T13 剩余项完成状态。
 
 **R4：迁移 T12 旧审阅工作台（约 1 到 1.5 天，必须在 R1 到 R3 后执行）**
 
 - **前置**：先补 `tests/test_t12_api_contract.py`（现有 `/api/state|items|action|undo|conflicts*|collect/*|fs/list|jobs/scan` 响应键/状态码/错误 code 归一化快照）并确认 T12 浏览器 10 场景在旧 `/` 全部通过；迁移期间旧页功能冻结，仅允许安全修复。
-- **静态化**：把 `_html_page` 的 HTML 结构/CSS/JS 拆为 `static/styles.css`、`static/pages/review-workbench.js`（或更细的 `workbench-*.js` 模块），移除内联 script 与 `nonce` 依赖，从 `<meta name="csrf-token">` 读取 token；CSP 改为 `script-src 'self'`，旧内联页暂留 `/`。
+- **静态化（先原样搬运再重构）**：第一步优先把 `_html_page` 的现有 CSS/JS 几乎原样搬到 `static/styles.css`、`static/pages/review-workbench.js`，只把内联 script 去掉、token 改从 meta 读取，确认 T12 10 场景全过后再拆分模块/去重；旧内联页暂留 `/`。
 - **挂载与导航**：`/app#/review` 挂载完整 T12 工作台（筛选/搜索/分页、卡片、批量选择/Shift/全选、单张 G/B/U、备注、模式切换、三桶移动、整批 undo、键盘 G/B/U/Z、冲突解决/忽略、导出 labels、collect 预览/确认/撤销、scan job、路径选择、只读拒绝），与 `/app#/collect` 等新页面共用组件但不再复制业务逻辑；API 不变。
-- **切换与清理**：`/app#/review` 回归通过后把 `/` 切到新壳（或 302 到 `/app#/review`），保留 `/legacy` 一版用于回退；更新 `t12_live_browser.py` 指向新路由并保留 `/legacy` 回归可选；确认无回归后删除 `triage_server._html_page` 内联实现及重复 CSS/JS，更新受影响的 T12 测试。
+- **切换与清理**：`/app#/review` 回归通过后把 `/` 切到新壳（或 302 到 `/app#/review`），保留 `/legacy` 一版用于回退；明确 `/legacy` 生命周期：R4 合并后下一次发布周期删除 legacy route 及内联实现（不长期双轨）。更新 `t12_live_browser.py` 指向新路由并保留 `/legacy` 回归可选；确认无回归后删除 `triage_server._html_page` 内联实现及重复 CSS/JS，更新受影响的 T12 测试。
 - **验收**：T12 API 快照、现有默认 + ml 测试、T12 10 场景真实浏览器回归在新路由全部通过（截图 `.omo/evidence/t12-live-*` 更新）；`/app` 七页面回归与 T13 smoke 通过；无 inline script、无 pageerror/console error、零外网；旧 `/legacy` 回退可用一版。未通过前不切换 `/`。
 
 **剩余验收门槛**：
