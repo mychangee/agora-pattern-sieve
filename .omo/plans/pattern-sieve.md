@@ -767,9 +767,11 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 **目标**：做到“CLI 有的，UI 都能做”，CLI 与 UI 共用 service 层、参数 schema、默认值、状态文件与安全策略；不新增 CLI 之外能力，不维护两套业务逻辑。`serve` 启动参数（`--labels / --port / --allow-root / --thumb-cache-max-mb`）是唯一明确例外。**非目标**：远程 SD、云鉴权、多用户、CDN、前端构建链、像素级视觉复刻。
 
-**实现进度（2026-12-27）**：已完成 T13a 基础与主要页面：`errors.py`、`service_*.py`、`workspace.py`（操作锁 + ArtifactRegistry）、`ui_coverage.py` + 覆盖矩阵测试、`web/` 路由注册/中间件、通用 JobManager（scan/models-fetch/prompt-report，保持旧 job 兼容）、CLI scan/apply/models/prompt 改调 service、Legacy `/` 保留与静态 `/app` 七页面（scan/review/collect/apply/models/prompt/config）、T12 缺失工具表单与 collect 高级参数、`/api/about|config/preview|scan/config-preview|models/list|verify|jobs/models-fetch|jobs/prompt-report|apply/preview|commit|prompt/*|triage/*|actions|artifacts|static`、service/API/覆盖矩阵测试与共享 Playwright smoke（7 页 + 配置预览 + 模型列表 + apply 预览/确认 + compare 通过）。剩余增强：apply commit 默认 job 化与取消/部分成功细化、T12 legacy 全面使用操作锁、collect/export-validation 等同步产物 registry 登记、operations.jsonl 审计、静态 JobStore/UIState 完整化、T13 全量行为测试与 legacy 页面迁移决策。新增实现（2026-12-27）：CLI triage 工具改调 `service_triage`；`OperationLock` 覆盖 service_triage 与 legacy 写路由；`tests/test_cli_compat.py`、`test_t12_api_contract.py`、Node 静态 JS 单测、行为/限额/产物/审计测试；apply job `/api/jobs/apply`（进度/取消/partial mapping）；`model_status` hash 缓存与 verify fresh；ArtifactRegistry/operations 文件锁与轮转；about schema 去重缓存；`/app` CSP `style-src 'self'`；前端错字段标记/409 横幅/表单状态恢复/脏表单保护；静态 `/review` 工作台与 `/app#/review` iframe，Playwright smoke 覆盖。当前 160 默认 + 8 ml 测试通过。剩余：R4 最终切换 `/`、`/legacy` 一版回退、删除 `_html_page` 与受影响测试更新；可补 legacy 路由操作审计与 CLI conflicts 写锁。
+**实现进度（2026-12-27）**：已完成 T13a 基础与主要页面：`errors.py`、`service_*.py`、`workspace.py`（操作锁 + ArtifactRegistry）、`ui_coverage.py` + 覆盖矩阵测试、`web/` 路由注册/中间件、通用 JobManager（scan/models-fetch/prompt-report，保持旧 job 兼容）、CLI scan/apply/models/prompt 改调 service、Legacy `/` 保留与静态 `/app` 七页面（scan/review/collect/apply/models/prompt/config）、T12 缺失工具表单与 collect 高级参数、`/api/about|config/preview|scan/config-preview|models/list|verify|jobs/models-fetch|jobs/prompt-report|apply/preview|commit|prompt/*|triage/*|actions|artifacts|static`、service/API/覆盖矩阵测试与共享 Playwright smoke（7 页 + 配置预览 + 模型列表 + apply 预览/确认 + compare 通过）。剩余增强：apply commit 默认 job 化与取消/部分成功细化、T12 legacy 全面使用操作锁、collect/export-validation 等同步产物 registry 登记、operations.jsonl 审计、静态 JobStore/UIState 完整化、T13 全量行为测试与 legacy 页面迁移决策。新增实现（2026-12-27）：CLI triage 工具改调 `service_triage`；`OperationLock` 覆盖 service_triage 与 legacy 写路由；`tests/test_cli_compat.py`、`test_t12_api_contract.py`、Node 静态 JS 单测、行为/限额/产物/审计测试；apply job `/api/jobs/apply`（进度/取消/partial mapping）；`model_status` hash 缓存与 verify fresh；ArtifactRegistry/operations 文件锁与轮转；about schema 去重缓存；`/app` CSP `style-src 'self'`；前端错字段标记/409 横幅/表单状态恢复/脏表单保护；静态 `/review` 工作台与 `/app#/review` iframe，Playwright smoke 覆盖。当前 160 默认 + 8 ml 测试通过。剩余：R4 最终收尾（静态 `/review` 全量 T12 回归、`/legacy` 回退、`/` 切静态工作台、删除 `_html_page` 与受影响测试更新、legacy API 操作审计与 CLI conflicts 写锁）。
 
 ### T13 剩余增强（2026-12-27 优化，约 3 到 4 天，含 R4 旧工作台迁移，可独立停点）
+
+> 当前状态（2026-12-27 更新）：R1-R3 与 R4 静态 `/review` 主体已实现；本节 R4 最终收尾为当前剩余 T13 工作，约 0.75 到 1 天。
 
 **范围决策**：R1 到 R3 先保留 T12 旧 `/` 审阅工作台（新 `/app` 的“审阅与标注”页放工具表单并链接旧页），不同时维护两套 T12 功能；R4 在 R1 到 R3 稳定后一次性把 T12 工作台迁入静态模块并切换 `/`，迁移前旧页只接受安全修复、功能冻结。不新增 CLI 之外功能，不重复 T14（大图预览/动态筛选）。
 
@@ -801,13 +803,33 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - 扩展 `.omo/tools/t13_live_browser.py`：真实 headless 场景覆盖 scan job 完整运行+报告 artifact 下载、apply job/同步预览+确认/取消或 partial、models list/verify（空目录）与本地 HTTP mirror 成功/失败/force 确认（不联网外网）、prompt-report job/variants/compare artifact 下载、triage 工具表单（export/verify/migrate/undo 选择）、XSS 恶意字符串渲染安全、artifact 410、1024 宽度关键控件、Tab/Escape 焦点；截图/结果更新 `.omo/evidence/t13-live-*`；仅缺浏览器记录跳过；同时收紧 `/app` CSP `style-src 'self'`（移除内联 style 属性）。
 - 文档更新 README/AGENTS/计划，记录 T13 剩余项完成状态。
 
-**R4：迁移 T12 旧审阅工作台（约 1 到 1.5 天，必须在 R1 到 R3 后执行）**
+**R4 最终收尾：切换静态工作台与清理（约 0.75 到 1 天，必须在 R1 到 R4 主体通过后执行）**
 
-- **前置**：先补 `tests/test_t12_api_contract.py`（现有 `/api/state|items|action|undo|conflicts*|collect/*|fs/list|jobs/scan` 响应键/状态码/错误 code 归一化快照）并确认 T12 浏览器 10 场景在旧 `/` 全部通过；迁移期间旧页功能冻结，仅允许安全修复。
-- **静态化（先原样搬运再重构）**：第一步优先把 `_html_page` 的现有 CSS/JS 几乎原样搬到 `static/styles.css`、`static/pages/review-workbench.js`，只把内联 script 去掉、token 改从 meta 读取，确认 T12 10 场景全过后再拆分模块/去重；旧内联页暂留 `/`。
-- **挂载与导航**：`/app#/review` 挂载完整 T12 工作台（筛选/搜索/分页、卡片、批量选择/Shift/全选、单张 G/B/U、备注、模式切换、三桶移动、整批 undo、键盘 G/B/U/Z、冲突解决/忽略、导出 labels、collect 预览/确认/撤销、scan job、路径选择、只读拒绝），与 `/app#/collect` 等新页面共用组件但不再复制业务逻辑；API 不变。
-- **切换与清理**：`/app#/review` 回归通过后把 `/` 切到新壳（或 302 到 `/app#/review`），保留 `/legacy` 一版用于回退；明确 `/legacy` 生命周期：R4 合并后下一次发布周期删除 legacy route 及内联实现（不长期双轨）。更新 `t12_live_browser.py` 指向新路由并保留 `/legacy` 回归可选；确认无回归后删除 `triage_server._html_page` 内联实现及重复 CSS/JS，更新受影响的 T12 测试。
-- **验收**：T12 API 快照、现有默认 + ml 测试、T12 10 场景真实浏览器回归在新路由全部通过（截图 `.omo/evidence/t12-live-*` 更新）；`/app` 七页面回归与 T13 smoke 通过；无 inline script、无 pageerror/console error、零外网；旧 `/legacy` 回退可用一版。未通过前不切换 `/`。
+**现状**：R4 主体已完成：`/review` 由 `static/workbench.html + workbench.css + workbench.js` 提供，`/app#/review` 以 iframe 挂载，Playwright smoke 已验证 `/review` 可加载卡片；旧 `/` 仍由 `_html_page` 内联实现提供，`/legacy` 尚未加，旧内联实现与 T12 测试仍耦合。
+
+1. **静态工作台全量回归（先做，不切 `/`）**
+   - 参数化 `.omo/tools/t12_live_browser.py`：支持 `--workbench-route legacy|review`（或环境变量），默认仍测 `/`；同一套 10 场景分别跑旧 `/` 与 `/review`（以及 `/app#/review` 的 frameLocator 版本），各出一组结果/截图，旧基线不动，新结果写 `.omo/evidence/t12-live-static-*`。
+   - 验收：10/10 场景在新静态路由通过、零 pageerror/console error/外部请求、无 inline script；`test_t12_api_contract.py` 不变；`/review` 的 CSP 为 `script-src 'self'`、`style-src 'self' 'unsafe-inline'`（工作台仍有 style 属性）且 `frame-ancestors 'self'`。
+   - 若旧工作台脚本与新壳有差异，只允许修复静态副本；旧内联页保持冻结。
+
+2. **加 `/legacy` 回退并切换 `/`**
+   - 新增认证路由 `/legacy` 返回旧内联 `_html_page`（仅过渡一版）；保持 `/?token=` bootstrap 303 到 `/`、`/app?token=` 303 到 `/app`。
+   - 切换 `/` 认证后的 GET 直接返回静态工作台文档（与 `/review` 同内容，含 meta csrf，外部 script），不再输出旧内联页；这样旧 T12 浏览器脚本/书签访问 `/` 的 DOM 选择器仍可直接工作，不需要先处理 iframe；`/app#/review` 仍 iframe `/review`。
+   - 更新受影响测试：`tests/test_triage_server.py` 中 `/` HTML/CSP 断言改为静态工作台（`meta csrf-token`、`/static/workbench.js`、`script-src 'self'`、不再要求 nonce）；`tests/test_triage_fs.py` 的 `_html_page` 页面契约测试改测 `/static/workbench.html`/`/review` 或静态文件；`test_t13_api` 增加 `/`、`/legacy`、`/review` 三者内容一致性与 `/legacy` 仅回退用途检查。
+   - 回退条件：切换后若浏览器回归失败，直接把 `/` 指回 `/legacy`（保留一版）并回滚该提交，不改 API/数据。
+
+3. **清理旧内联实现与遗留 API 收尾**
+   - `/` 切换并通过全量回归后，下一提交删除 `triage_server._html_page` 及 `_csp_header` 中仅旧页需要的 nonce 分支/死代码；删除重复的旧 CSS/JS；`/legacy` 保留一版（明确在下一个发布周期删除），计划中记录删除 checklist；确认没有测试/文档引用 `_html_page`。
+   - **旧 T12 API 路由不会随页面删除**：静态工作台仍调用 `/api/action`、`/api/undo`、`/api/conflicts/*`、`/api/collect/*`、`/api/fs/list` 等；这些路由保留并继续通过 `test_t12_api_contract.py`。给这些 legacy 写路由补 `operations.jsonl` 审计（复用 middleware 的脱敏/限额 helper，记录成功操作，参数脱敏，不记录 token），继续使用现有 `OperationLock`。
+   - CLI `triage conflicts --resolve` 写路径补 `OperationLock`；检查 CLI `label/conflicts` 与 UI 写锁顺序一致。
+   - 更新计划/文档：测试计数、T13 完成状态、`/legacy` 删除周期；`README` 说明 `/` 现在为静态工作台、`/app` 为新壳。
+
+**最终收尾验收门槛（RG8）**：
+
+- T12 10 场景在 `/review` 与切换后的 `/` 全部通过，旧基线保留在证据中；`/app#/review` iframe 场景通过；无 inline script、无 console/pageerror、零外网。
+- `test_t12_api_contract.py`、全部默认 + ml 测试通过；旧 `/legacy` 认证后可用且仅过渡；`_html_page` 已删除且无引用；`/`、`/review`、`/app#/review` 引用的静态资源一致。
+- legacy API 写路由有操作审计且脱敏/限额测试通过；CLI conflicts 写锁有并发测试。
+- 文档/证据更新；回退路径明确（`/legacy` + 回滚提交），不长期双轨。
 
 **剩余验收门槛**：
 
