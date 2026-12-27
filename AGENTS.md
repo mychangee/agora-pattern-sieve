@@ -66,11 +66,11 @@ src/pattern_sieve/
 ## 测试
 
 ```bash
-python3 -m pytest            # 151 默认测试，离线不依赖模型
+python3 -m pytest            # 160 默认测试，离线不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fetch 模型）
 ```
 
-夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 159 个测试（151 默认 + 8 ml）。
+夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 168 个测试（160 默认 + 8 ml）。
 
 ## T11 约定
 
@@ -84,7 +84,7 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fet
 - CLI 与新 `/app` UI 共用 `service_*`；错误经 `errors.py` 映射 HTTP/退出码；新路由在 `web/routes_*.py` 注册并声明 `dangerous/confirm_field/path_fields`。
 - `workspace.py` 提供共享/独占操作锁与持久化 ArtifactRegistry；新 API 产物下载只按 registry id/name，强制 attachment，缺失/变化 410；CLI 默认不写 registry。
 - `/app` 静态前端使用原生 ES modules，`script-src 'self'`；旧 `/` 审阅页保留且旧 API 保持兼容；所有新路径走 `--allow-root`。
-- 当前 T13 剩余增强：apply commit job 化、操作锁覆盖全部 T12/collect 路径、同步产物 registry、operations 审计、静态 JobStore/UIState 完整化、更多行为矩阵与浏览器场景。
+- 当前 T13 状态：R1-R3 已完成；apply job `/api/jobs/apply`、全路径操作锁、产物/审计、模型缓存、UIState/409/field_errors 已实现；旧工作台静态化 `/review` 与 `/app#/review` iframe 已接入，剩余 `/` 最终切换、`/legacy` 回退与删除旧内联实现。
 
 ## T12 约定
 

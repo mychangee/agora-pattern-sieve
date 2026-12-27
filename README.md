@@ -217,7 +217,8 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 - `/app` 侧栏页面：扫描、审阅与标注、候选采集、归档搬运、模型管理、提示词分析、配置与关于。
 - 新 API 包括 `/api/about`、`/api/config/preview`、`/api/scan/config-preview`、`/api/models/list|verify`、`/api/jobs/models-fetch`、`/api/jobs/prompt-report`、`/api/apply/preview|commit`、`/api/prompt/variants|compare`、`/api/triage/*`、`/api/actions` 与白名单 `/api/artifacts/<id>/<name>`。
 - 旧 `/` 审阅工作台保留可用；新工作台静态页与旧页并存，T13 剩余增强见计划。
-- 本阶段共有 151 默认测试 + 8 ml 测试；真实浏览器 smoke 工具在 `.omo/tools/t13_live_browser.py`，证据在 `.omo/evidence/t13-live-*`。
+- 本阶段共有 160 默认测试 + 8 ml 测试；真实浏览器 smoke 工具在 `.omo/tools/t13_live_browser.py`，证据在 `.omo/evidence/t13-live-*`。
+- 旧审阅工作台已静态化为 `/review`（`/app#/review` 中 iframe 挂载），旧 `/` 仍保留回退；最终切换与删除内联实现待完成。
 
 ## 标注与审阅工作台（T12）
 
@@ -285,7 +286,7 @@ sieve compare before.json after.json \
 ## 测试
 
 ```bash
-python3 -m pytest            # 151 个默认测试，离线、不依赖模型
+python3 -m pytest            # 160 个默认测试，离线、不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fetch 模型）
 ```
 
