@@ -66,6 +66,10 @@ def build_fixture() -> Path:
         )
     (BASE / "apply-report.json").write_text(json.dumps({"schema_version": 1, "images": images}), encoding="utf-8")
     (BASE / "empty-models").mkdir()
+    sort_src = BASE / "sort-src"
+    sort_src.mkdir()
+    fx.save_png(fx.solid(color=(30, 80, 120), size=(64, 64)), sort_src / "s1.png")
+    fx.save_png(fx.patterned_with_two_colors((64, 64)), sort_src / "s2.png")
     return BASE
 
 
@@ -155,13 +159,18 @@ def main() -> int:
             shots.append(path.name)
             page.locator("#review-workbench #dups-list a", has_text="去分拣页处理").click()
             expect(page).to_have_url(f"http://127.0.0.1:{port}/app#/sort?cluster=dup-test", timeout=10000)
-            expect(page.locator("#sort-workbench")).to_be_visible(timeout=10000)
-            expect(page.locator("#sort-frozen-banner")).to_be_visible()
-            expect(page.locator("#sort-workbench #panel-duplicates")).to_be_visible()
-            expect(page.locator('#sort-workbench [data-cluster-id="dup-test"]')).to_be_visible()
-            expect(page.locator("#sort-workbench #dups-list button[data-dup-move]")).to_be_disabled()
-            expect(page.locator("#sort-workbench button[data-move]").first).to_be_disabled()
-            path = EVIDENCE / "t13-live-sort-cluster.png"
+            expect(page.locator("#sort-workspace-setup")).to_be_visible(timeout=10000)
+            expect(page.locator("#sort-workspace-current")).to_have_text("未配置")
+            path = EVIDENCE / "t13-live-sort-setup.png"
+            page.screenshot(path=str(path))
+            shots.append(path.name)
+            page.locator("#sort-workspace-path").fill(str(scratch / "sort-src"))
+            page.locator("#sort-workspace-use").click()
+            expect(page.locator("#sort-workbench #items .card").first).to_be_visible(timeout=10000)
+            expect(page.locator("#sort-workbench #items .card")).to_have_count(2)
+            expect(page.locator("#sort-workspace-setup")).to_be_hidden()
+            expect(page.locator("#sort-workbench button[data-move]").first).to_be_enabled()
+            path = EVIDENCE / "t13-live-sort-workspace.png"
             page.screenshot(path=str(path))
             shots.append(path.name)
             page.goto(f"http://127.0.0.1:{port}/app#/review", wait_until="domcontentloaded")
@@ -231,7 +240,7 @@ def main() -> int:
         "page_errors": errors,
         "console_errors": console_errors,
         "screenshots": shots,
-        "checks": ["8 pages load", "native review workbench", "review lightbox", "review multi-filter", "review duplicate readonly + sort deep link", "sort frozen read-only", "eval form", "scan default out blank", "scan config preview", "models list missing", "apply preview+commit+undo", "prompt compare", "doctor"],
+        "checks": ["8 pages load", "native review workbench", "review lightbox", "review multi-filter", "review duplicate readonly + sort deep link", "sort workspace setup + init", "eval form", "scan default out blank", "scan config preview", "models list missing", "apply preview+commit+undo", "prompt compare", "doctor"],
     }
     (EVIDENCE / "t13-live-results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     lines = [

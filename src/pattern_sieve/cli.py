@@ -568,6 +568,7 @@ def triage_serve_command(
     port: int = typer.Option(0, "--port", help="端口，0 表示随机"),
     allow_root: list[Path] = typer.Option(None, "--allow-root", help="允许 API 访问的根目录，可重复"),
     thumb_cache_max_mb: float = typer.Option(200.0, "--thumb-cache-max-mb", help="缩略图缓存上限（MB）"),
+    sort_root: Optional[Path] = typer.Option(None, "--sort-root", help="独立分拣工作区目录（可为任意允许目录；缺省时非冻结 root 自身可作分拣区）"),
 ) -> None:
     try:
         server = create_server(
@@ -576,6 +577,7 @@ def triage_serve_command(
             port=port,
             allow_roots=allow_root or None,
             thumb_cache_max_mb=thumb_cache_max_mb,
+            sort_root=sort_root,
         )
     except TriageError as exc:
         typer.echo(f"错误：{exc}", err=True)

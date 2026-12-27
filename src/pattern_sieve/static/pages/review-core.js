@@ -44,7 +44,7 @@ function panelTemplate(opts) {
       <input id="query" placeholder="搜索 filename / seed / 提示词">
       <select id="sort"><option value="filename">文件名</option><option value="aesthetic_score">美学分↑</option><option value="-aesthetic_score">美学分↓</option><option value="flags">flag 数</option></select>
       <button id="reload" type="button">刷新</button>
-      <a href="/api/labels/export" target="_blank"><button type="button">导出 labels.tsv</button></a>
+      ${opts.showExport === false ? "" : '<a href="/api/labels/export" target="_blank"><button type="button">导出 labels.tsv</button></a>'}
       <button id="undo" class="danger" type="button">${esc(opts.undoLabel || "撤销")}</button>
     </div>
     <section id="panel-${mainTab}" class="panel active">
@@ -94,6 +94,15 @@ export function mountReviewCore(root, options = {}) {
     initialParams: {},
     ...options,
   };
+  const paths = {
+    state: opts.paths?.state || "/api/state",
+    items: opts.paths?.items || "/api/items",
+    action: opts.paths?.action || "/api/action",
+    undo: opts.paths?.undo || "/api/undo",
+    duplicates: opts.paths?.duplicates || "/api/duplicates",
+    facets: opts.paths?.facets || "/api/facets",
+    image: opts.paths?.image || ((name) => `/api/image/${encodeURIComponent(name)}`),
+  };
   const api = (path, init = {}) => rawApi(path, { ...init, silentConflict: opts.silentConflict });
   root.innerHTML = panelTemplate(opts);
   let disposed = false;
@@ -127,7 +136,7 @@ export function mountReviewCore(root, options = {}) {
   }
 
   async function refreshState() {
-    const state = await api("/api/state");
+    const state = await api(paths.state);
     if (disposed) return state;
     frozen = !!state.frozen;
     revision = state.revision || "";
@@ -180,7 +189,7 @@ export function mountReviewCore(root, options = {}) {
     if (!selected.size) return;
     try {
       const params = new URLSearchParams({ ids_only: "1", filter: "all", query: "", sort: "filename" });
-      const data = await api(`/api/items?${params.toString()}`);
+      const data = await api(`${paths.items}?${params.toString()}`);
       if (disposed) return;
       const present = new Map(data.items.map((item) => [item.filename, item.sha256]));
       for (const [name, sha] of Array.from(selected.entries())) {
@@ -196,7 +205,7 @@ export function mountReviewCore(root, options = {}) {
     const seq = ++loadSeq;
     await refreshState();
     if (disposed || seq !== loadSeq) return;
-    const data = await api(`/api/items?${buildItemParams(false).toString()}`);
+    const data = await api(`${paths.items}?${buildItemParams(false).toString()}`);
     if (disposed || seq !== loadSeq) return;
     revision = data.revision || revision;
     root.dataset.revision = revision;
@@ -287,7 +296,7 @@ export function mountReviewCore(root, options = {}) {
 
   async function selectFiltered() {
     try {
-      const data = await api(`/api/items?${buildItemParams(true).toString()}`);
+      const data = await api(`${paths.items}?${buildItemParams(true).toString()}`);
       if (disposed) return;
       if (!data.items.length) { toast("没有匹配项"); return; }
       if (!confirm(`全选当前筛选结果 ${data.items.length} 张？`)) return;
@@ -305,7 +314,7 @@ export function mountReviewCore(root, options = {}) {
     const item = items[litIndex];
     const dialog = $("lightbox");
     if (!dialog) return;
-    $("lightbox-image").src = `/api/image/${encodeURIComponent(item.filename)}`;
+    $("lightbox-image").src = paths.image(item.filename);
     $("lightbox-caption").textContent = `${item.filename} · ${item.label || "unlabeled"} · ${item.sieve_verdict || ""}`;
     if (!dialog.open) dialog.showModal();
   }
@@ -317,7 +326,7 @@ export function mountReviewCore(root, options = {}) {
 
   async function undoAction() {
     try {
-      await api("/api/undo", { method: "POST", body: JSON.stringify({}) });
+      await api(paths.undo, { method: "POST", body: JSON.stringify({}) });
       await loadItems();
       if ($("panel-conflicts") && $("panel-conflicts").classList.contains("active")) opts.onTab("conflicts");
       if ($("panel-duplicates") && $("panel-duplicates").classList.contains("active")) await loadDuplicateClusters();
@@ -330,7 +339,7 @@ export function mountReviewCore(root, options = {}) {
 
   async function loadDuplicateClusters(focusId = "") {
     try {
-      const data = await api("/api/duplicates");
+      const data = await api(paths.duplicates);
       if (disposed) return;
       duplicateClusters = data.clusters || [];
       renderDuplicateClusters();
@@ -402,7 +411,7 @@ export function mountReviewCore(root, options = {}) {
     if (!others.length) return;
     if (!confirm(`确认把 ${others.length} 张非代表成员移到 review？\n${clusterId}`)) return;
     try {
-      await api("/api/action", { method: "POST", body: JSON.stringify({ action: "move", filenames: others, to: "review", revision }) });
+      await api(paths.action, { method: "POST", body: JSON.stringify({ action: "move", filenames: others, to: "review", revision }) });
       toast(`已移动 ${others.length} 张到 review`);
       await loadItems();
       await loadDuplicateClusters();
@@ -520,7 +529,7 @@ export function mountReviewCore(root, options = {}) {
   root.addEventListener("click", onDupClick);
   document.addEventListener("keydown", onKeyDown);
 
-  api("/api/facets").then((data) => {
+  api(paths.facets).then((data) => {
     if (disposed) return;
     const filter = $("filter");
     const multi = $("multi-filter");

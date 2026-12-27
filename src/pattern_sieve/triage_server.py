@@ -420,9 +420,11 @@ class TriageHTTPServer(ThreadingHTTPServer):
         *,
         allow_roots: list[Path] | None = None,
         thumb_cache_max_mb: float = 200.0,
+        sort_store: TriageStore | None = None,
     ):
         super().__init__(address, TriageRequestHandler)
         self.store = store
+        self.sort_store = sort_store
         self.token = token
         self.port = self.server_address[1]
         self.allow_roots = [Path(root).resolve() for root in (allow_roots or [store.root, Path.cwd()])]
@@ -1000,16 +1002,34 @@ def create_server(
     token: str | None = None,
     allow_roots: list[Path | str] | None = None,
     thumb_cache_max_mb: float = 200.0,
+    sort_root: Path | str | None = None,
 ) -> TriageHTTPServer:
     if host not in ("127.0.0.1", "localhost"):
         raise TriageError("只允许绑定 127.0.0.1 / localhost", code="invalid_host")
+    from .sort_workspace import ensure_sort_workspace
+
     store = TriageStore(root, labels_path=labels_path)
     token = token or secrets.token_urlsafe(24)
     roots = [Path(item) for item in allow_roots] if allow_roots else [store.root, Path.cwd()]
+    resolved_roots = [item.resolve() for item in roots]
+    sort_store = None
+    if sort_root is not None:
+        try:
+            raw_sort = Path(sort_root).expanduser()
+            if not raw_sort.is_absolute():
+                raw_sort = (Path.cwd() / raw_sort)
+            if not any(raw_sort.resolve() == r or r in raw_sort.resolve().parents for r in resolved_roots):
+                raise ServiceError(f"分拣工作区不在允许的根目录内：{sort_root}", code="path_not_allowed", http_status=403)
+            sort_store = ensure_sort_workspace(raw_sort, forbidden_roots=[store.root] if store.frozen else None)
+        except ServiceError as exc:
+            raise TriageError(str(exc), code=exc.code, status=2) from exc
+    elif not store.frozen:
+        sort_store = store
     return TriageHTTPServer(
         (host, port),
         store,
         token,
         allow_roots=roots,
         thumb_cache_max_mb=thumb_cache_max_mb,
+        sort_store=sort_store,
     )

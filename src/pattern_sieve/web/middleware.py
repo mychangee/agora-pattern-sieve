@@ -63,6 +63,10 @@ class Route:
 
 ROUTES: list[Route] = []
 READ_ONLY_POST = {
+    "sort-workspace-info",
+    "sort-workspace-select",
+    "sort-action",
+    "sort-undo",
     "config-preview",
     "scan-config-preview",
     "models-list",

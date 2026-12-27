@@ -217,6 +217,7 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 - `/app` 侧栏页面：扫描、审阅与标注、三桶分拣、候选采集、归档搬运、模型管理、提示词分析、配置与关于。
 - 新 API 包括 `/api/about`、`/api/config/preview`、`/api/scan/config-preview`、`/api/models/list|verify`、`/api/jobs/models-fetch`、`/api/jobs/prompt-report`、`/api/apply/preview|commit`、`/api/prompt/variants|compare`、`/api/triage/*`、`/api/actions` 与白名单 `/api/artifacts/<id>/<name>`。
 - `/app` 是唯一工作台入口（侧栏 8 页面）；`/app#/review` 是只改标签的标注页（冲突修复例外），`/app#/sort` 是只做 `keep/review/reject` 三桶移动的分拣页。
+- 分拣工作区与标注根解耦：`sieve triage serve annotation` 时标注页仍只读 annotation，但分拣页可在允许根内选择任意目录（或启动时加 `--sort-root PATH`）；目录没有 `labels.tsv` 时会自动初始化为分拣工作区，图片移动只发生在该分拣工作区内，annotation 图片不会被移动。
 - 本阶段共有 160 默认测试 + 8 ml 测试；真实浏览器 smoke 工具在 `.omo/tools/t13_live_browser.py`，证据在 `.omo/evidence/t13-live-*`。
 - `/` 不再提供独立工作台，访问会 303 重定向到 `/app`；`/review`、旧 `workbench.html/css/js` 与旧 `_html_page`/`/legacy` 回退已删除；标注/分拣共用 `/static/pages/review-core.js`、页面模块 `review.js`/`sort.js` 与作用域 CSS `/static/workbench.css`，静态页使用 `script-src 'self'` CSP。
 

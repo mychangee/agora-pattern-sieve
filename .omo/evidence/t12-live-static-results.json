@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-27T07:17:15Z",
+  "generated_at": "2026-12-27T07:31:23Z",
   "environment": {
     "playwright_version": "1.66.1",
     "chromium_executable": "/home/opencode/.local/share/playwright/chromium-1260/chrome-linux64/chrome",
@@ -12,9 +12,9 @@
     {
       "name": "auth",
       "status": "passed",
-      "started_at": "2026-12-27T07:16:47Z",
-      "finished_at": "2026-12-27T07:16:49Z",
-      "duration_s": 1.567,
+      "started_at": "2026-12-27T07:30:55Z",
+      "finished_at": "2026-12-27T07:30:56Z",
+      "duration_s": 1.535,
       "error": "",
       "screenshots": [
         "t12-live-static-auth.png"
@@ -27,36 +27,17 @@
       "unexpected_dialogs": [],
       "dialogs": [],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:39315/app?token=REDACTED",
-        "按 Ctrl+C 停止。",
-        "----------------------------------------",
-        "Exception occurred during processing of request from ('127.0.0.1', 55806)",
-        "Traceback (most recent call last):",
-        "  File \"/usr/lib/python3.12/socketserver.py\", line 692, in process_request_thread",
-        "    self.finish_request(request, client_address)",
-        "  File \"/usr/lib/python3.12/socketserver.py\", line 362, in finish_request",
-        "    self.RequestHandlerClass(request, client_address, self)",
-        "  File \"/usr/lib/python3.12/socketserver.py\", line 761, in __init__",
-        "    self.handle()",
-        "  File \"/usr/lib/python3.12/http/server.py\", line 438, in handle",
-        "    self.handle_one_request()",
-        "  File \"/usr/lib/python3.12/http/server.py\", line 404, in handle_one_request",
-        "    self.raw_requestline = self.rfile.readline(65537)",
-        "                           ^^^^^^^^^^^^^^^^^^^^^^^^^^",
-        "  File \"/usr/lib/python3.12/socket.py\", line 707, in readinto",
-        "    return self._sock.recv_into(b)",
-        "           ^^^^^^^^^^^^^^^^^^^^^^^",
-        "ConnectionResetError: [Errno 104] Connection reset by peer",
-        "----------------------------------------"
+        "工作台：http://127.0.0.1:41563/app?token=REDACTED",
+        "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
     },
     {
       "name": "filters",
       "status": "passed",
-      "started_at": "2026-12-27T07:16:49Z",
-      "finished_at": "2026-12-27T07:16:51Z",
-      "duration_s": 2.506,
+      "started_at": "2026-12-27T07:30:56Z",
+      "finished_at": "2026-12-27T07:30:58Z",
+      "duration_s": 2.065,
       "error": "",
       "screenshots": [
         "t12-live-static-filters.png"
@@ -69,7 +50,7 @@
       "unexpected_dialogs": [],
       "dialogs": [],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:46863/app?token=REDACTED",
+        "工作台：http://127.0.0.1:43999/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -77,9 +58,9 @@
     {
       "name": "single",
       "status": "passed",
-      "started_at": "2026-12-27T07:16:51Z",
-      "finished_at": "2026-12-27T07:16:53Z",
-      "duration_s": 2.136,
+      "started_at": "2026-12-27T07:30:58Z",
+      "finished_at": "2026-12-27T07:31:01Z",
+      "duration_s": 2.145,
       "error": "",
       "screenshots": [
         "t12-live-static-single-label.png"
@@ -92,7 +73,7 @@
       "unexpected_dialogs": [],
       "dialogs": [],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:38775/app?token=REDACTED",
+        "工作台：http://127.0.0.1:41523/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -100,9 +81,9 @@
     {
       "name": "batch",
       "status": "passed",
-      "started_at": "2026-12-27T07:16:53Z",
-      "finished_at": "2026-12-27T07:16:59Z",
-      "duration_s": 5.671,
+      "started_at": "2026-12-27T07:31:01Z",
+      "finished_at": "2026-12-27T07:31:07Z",
+      "duration_s": 6.018,
       "error": "",
       "screenshots": [
         "t12-live-static-batch.png"
@@ -132,7 +113,7 @@
         }
       ],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:36607/app?token=REDACTED",
+        "工作台：http://127.0.0.1:39049/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -140,9 +121,9 @@
     {
       "name": "moves",
       "status": "passed",
-      "started_at": "2026-12-27T07:16:59Z",
-      "finished_at": "2026-12-27T07:17:01Z",
-      "duration_s": 1.605,
+      "started_at": "2026-12-27T07:31:07Z",
+      "finished_at": "2026-12-27T07:31:09Z",
+      "duration_s": 2.561,
       "error": "",
       "screenshots": [
         "t12-live-static-moves.png"
@@ -164,19 +145,17 @@
         }
       ],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:34273/app?token=REDACTED",
-        "按 Ctrl+C 停止。",
-        "----------------------------------------",
-        "Exception occurred during processing of request from ('127.0.0.1', 49742)"
+        "工作台：http://127.0.0.1:42733/app?token=REDACTED",
+        "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
     },
     {
       "name": "collect",
       "status": "passed",
-      "started_at": "2026-12-27T07:17:01Z",
-      "finished_at": "2026-12-27T07:17:02Z",
-      "duration_s": 1.202,
+      "started_at": "2026-12-27T07:31:09Z",
+      "finished_at": "2026-12-27T07:31:11Z",
+      "duration_s": 1.776,
       "error": "",
       "screenshots": [
         "t12-live-static-collect.png",
@@ -199,7 +178,7 @@
         }
       ],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:37379/app?token=REDACTED",
+        "工作台：http://127.0.0.1:44057/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -207,9 +186,9 @@
     {
       "name": "conflicts",
       "status": "passed",
-      "started_at": "2026-12-27T07:17:02Z",
-      "finished_at": "2026-12-27T07:17:05Z",
-      "duration_s": 3.402,
+      "started_at": "2026-12-27T07:31:11Z",
+      "finished_at": "2026-12-27T07:31:15Z",
+      "duration_s": 3.838,
       "error": "",
       "screenshots": [
         "t12-live-static-conflicts.png",
@@ -248,7 +227,7 @@
         }
       ],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:38379/app?token=REDACTED",
+        "工作台：http://127.0.0.1:41453/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -256,9 +235,9 @@
     {
       "name": "triage-mismatch",
       "status": "passed",
-      "started_at": "2026-12-27T07:17:05Z",
-      "finished_at": "2026-12-27T07:17:06Z",
-      "duration_s": 1.245,
+      "started_at": "2026-12-27T07:31:15Z",
+      "finished_at": "2026-12-27T07:31:16Z",
+      "duration_s": 1.337,
       "error": "",
       "screenshots": [
         "t12-live-static-triage-mismatch.png"
@@ -280,7 +259,7 @@
         }
       ],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:39071/app?token=REDACTED",
+        "工作台：http://127.0.0.1:42839/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -288,9 +267,9 @@
     {
       "name": "jobs",
       "status": "passed",
-      "started_at": "2026-12-27T07:17:06Z",
-      "finished_at": "2026-12-27T07:17:10Z",
-      "duration_s": 3.441,
+      "started_at": "2026-12-27T07:31:16Z",
+      "finished_at": "2026-12-27T07:31:20Z",
+      "duration_s": 3.593,
       "error": "",
       "screenshots": [
         "t12-live-static-scan-done.png",
@@ -305,7 +284,7 @@
       "unexpected_dialogs": [],
       "dialogs": [],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:39139/app?token=REDACTED",
+        "工作台：http://127.0.0.1:34027/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -313,9 +292,9 @@
     {
       "name": "picker",
       "status": "passed",
-      "started_at": "2026-12-27T07:17:10Z",
-      "finished_at": "2026-12-27T07:17:14Z",
-      "duration_s": 4.448,
+      "started_at": "2026-12-27T07:31:20Z",
+      "finished_at": "2026-12-27T07:31:22Z",
+      "duration_s": 2.784,
       "error": "",
       "screenshots": [
         "t12-live-static-picker.png"
@@ -328,7 +307,7 @@
       "unexpected_dialogs": [],
       "dialogs": [],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:34985/app?token=REDACTED",
+        "工作台：http://127.0.0.1:41901/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""

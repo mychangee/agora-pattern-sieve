@@ -12,7 +12,8 @@
     "t13-live-prompt.png",
     "t13-live-config.png",
     "t13-live-workbench.png",
-    "t13-live-sort-cluster.png",
+    "t13-live-sort-setup.png",
+    "t13-live-sort-workspace.png",
     "t13-live-apply-done.png"
   ],
   "checks": [
@@ -21,7 +22,7 @@
     "review lightbox",
     "review multi-filter",
     "review duplicate readonly + sort deep link",
-    "sort frozen read-only",
+    "sort workspace setup + init",
     "eval form",
     "scan default out blank",
     "scan config preview",

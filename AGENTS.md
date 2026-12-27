@@ -84,7 +84,7 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fet
 - CLI 与新 `/app` UI 共用 `service_*`；错误经 `errors.py` 映射 HTTP/退出码；新路由在 `web/routes_*.py` 注册并声明 `dangerous/confirm_field/path_fields`。
 - `workspace.py` 提供共享/独占操作锁与持久化 ArtifactRegistry；新 API 产物下载只按 registry id/name，强制 attachment，缺失/变化 410；CLI 默认不写 registry。
 - `/app` 静态前端使用原生 ES modules，`script-src 'self'`；旧 `/` 审阅页保留且旧 API 保持兼容；所有新路径走 `--allow-root`。
-- 当前 T13/T15/T16 状态：已完成；`/app` 是唯一工作台入口（8 页面），`/app#/review` 负责标注与冲突修复，`/app#/sort` 负责三桶分拣，共用 `/static/pages/review-core.js` 与 `/static/workbench.css`；`/` 303 重定向到 `/app`；`/review`、旧 `workbench.html/css/js`、`/legacy` 与旧 `_html_page` 已删除；legacy API 写路由有操作审计，CLI conflicts 有写锁。
+- 当前 T13/T15/T16 状态：已完成；`/app` 是唯一工作台入口（8 页面），`/app#/review` 负责标注与冲突修复，`/app#/sort` 负责三桶分拣，共用 `/static/pages/review-core.js` 与 `/static/workbench.css`；分拣工作区通过 `/api/sort/workspace` 或 `serve --sort-root` 独立于 annotation，允许任意允许根内目录并自动初始化 `labels.tsv`，annotation 图片不可作为分拣源；`/` 303 重定向到 `/app`；`/review`、旧 `workbench.html/css/js`、`/legacy` 与旧 `_html_page` 已删除；legacy API 写路由有操作审计，CLI conflicts 有写锁。
 
 ## T12 约定
 
