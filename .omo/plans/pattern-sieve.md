@@ -769,6 +769,47 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 **实现进度（2026-12-27）**：已完成 T13a 基础与主要页面：`errors.py`、`service_*.py`、`workspace.py`（操作锁 + ArtifactRegistry）、`ui_coverage.py` + 覆盖矩阵测试、`web/` 路由注册/中间件、通用 JobManager（scan/models-fetch/prompt-report，保持旧 job 兼容）、CLI scan/apply/models/prompt 改调 service、Legacy `/` 保留与静态 `/app` 七页面（scan/review/collect/apply/models/prompt/config）、T12 缺失工具表单与 collect 高级参数、`/api/about|config/preview|scan/config-preview|models/list|verify|jobs/models-fetch|jobs/prompt-report|apply/preview|commit|prompt/*|triage/*|actions|artifacts|static`、service/API/覆盖矩阵测试与共享 Playwright smoke（7 页 + 配置预览 + 模型列表 + apply 预览/确认 + compare 通过）。剩余增强：apply commit 默认 job 化与取消/部分成功细化、T12 legacy 全面使用操作锁、collect/export-validation 等同步产物 registry 登记、operations.jsonl 审计、静态 JobStore/UIState 完整化、T13 全量行为测试与 legacy 页面迁移决策。当前默认 151 + 8 ml 测试通过。
 
+### T13 剩余增强（2026-12-27 优化，约 2 到 2.5 天，可独立停点）
+
+**范围决策**：不迁移 T12 旧 `/` 审阅工作台（保留 legacy，新 `/app` 的“审阅与标注”页放工具表单并链接旧页），不新增 CLI 之外功能，不重复 T14（大图预览/动态筛选）。只补第一阶段留下的正确性、并发、产物、行为测试与浏览器验收缺口。
+
+**R1 行为覆盖与并发锁（约 1 天）**
+
+- `tests/test_cli_compat.py`：记录所有命令 `--help` 选项、默认值、成功输出关键字与失败退出码的关键快照；`service` 默认值 vs Typer 默认值自动比对（api_only 字段除外）。
+- 覆盖矩阵从“存在性”升级为“行为性”：表驱动测试为每个非 api_only 选项发送一个非默认值，走 service/API/CLI 断言真正影响请求或校验；`path=True` 字段从 dataclass metadata 推导并注入路由 `path_fields`，自动测试每个声明路径字段越界/符号链接返回 403/400；请求大小上限（config_text/base prompt/reports/filenames）覆盖 413/400。
+- CLI `triage import / move / import-labels / export-labels / export-validation / verify-validation / migrate-annotation` 改调 `service_triage`（保持输出/退出码兼容）；legacy 页面路由与 CLI 共用同一锁规则。
+- **操作锁全覆盖**：`OperationLock` 用于 service_triage 所有写操作、collect commit/undo、T12 legacy collect/conflict resolve/action/import 等写路由（或迁移这些路由到 service）；锁顺序固定 `OperationLock -> TriageStore.lock`；scan 源共享锁；apply/dest、triage workspace、collect annotation 独占锁；冲突返回 409 `workspace_busy`；不可对扫描源目录创建 meta/隐藏文件（非 workspace 源用 cache 锁路径）。
+- 并发测试：CLI+API 同时写同一 workspace 一个成功一个 409；scan 与 apply/collect 同源冲突；job 启动前复验路径；重复锁释放/异常释放；无死锁。
+- 静态 JS 增加 Node 内置 test runner 单测（无第三方依赖）：`esc()`、路由解析/序列化、job 进度格式化、artifact URL、表单值转换；现有 `node --check` 保留。
+
+**R2 Apply job、产物与审计（约 0.5 到 1 天）**
+
+- `service_apply.execute_apply` 增加可选 `progress(done,total,label)` 与 `should_cancel()`；在移动每个文件前后检查取消；取消/失败写 `mapping.partial.tsv`，保留已完成文件并返回 `partial=true`/已完成 mapping artifact，不删除目标。
+- `JobManager` 增加 kind `apply`（`/api/jobs/apply`）：请求含 report/dest/verdict/yes/plan_hash/timestamp；服务端强制 confirm + plan_hash；进度单位 `files`；取消时停止后续文件并保留 partial 结果；旧 `/api/apply/commit` 同步端点保留用于兼容/测试，UI 改用 job 并显示进度/取消/部分成功。
+- 预览响应限制：`/api/apply/preview` 默认只返回前 200 条 moves + `truncated/total`，完整计划可下载/登记为 artifact（或明确说明总条数），避免大报告撑爆浏览器。
+- **ArtifactRegistry 补登记**：collect commit 的 report subset、export-validation 的 manifest/labels/README/index、export-labels 的 out 文件、prompt sync 输出（已有）统一在 server 上下文登记；仍遵守 CLI 默认不写 registry、缺失/变化 410、attachment 下载。
+- **操作审计**：server 上下文同步写操作追加 `meta/operations.jsonl`（ts/kind/params 摘要/exit_code/artifact_ids，脱敏，最多 500 条）；CLI 默认不写；测试脱敏、轮转、并发追加不撕裂。
+- 请求上限/缓存：`/api/about` schema 只读缓存；jobs/artifacts 列表上限；artifact registry 并发写/损坏容错补测；config preview 不写文件测试。
+
+**R3 前端状态与浏览器验收（约 0.5 到 1 天）**
+
+- 前端 `UIState`：各页面表单/筛选状态写入 hash query 或 sessionStorage，刷新/返回恢复；`setDirty` 接入表单输入，脏表单切换路由时提示；`api.js` 的 401 已停止轮询并显示会话横幅，补齐 409 时“数据已变化，重新载入”全局横幅/重试。
+- `JobTracker` 统一用于 scan/models/apply/prompt 页面，按 kind 保存最近 job id；404 清除本地 id 并提示；同一 job 不重复轮询；models fetch/apply job 进度使用 `progress_unit`（bytes/files/images）。
+- 表单错误从 `field_errors` 标到对应输入附近（至少顶部列出字段+消息），不只显示主 error；旧 `/` 页面不改。
+- 扩展 `.omo/tools/t13_live_browser.py`：真实 headless 场景覆盖 scan job 完整运行+报告 artifact 下载、apply job/同步预览+确认/取消或 partial、models list/verify（空目录）与本地 HTTP mirror 成功/失败/force 确认（不联网外网）、prompt-report job/variants/compare artifact 下载、triage 工具表单（export/verify/migrate/undo 选择）、XSS 恶意字符串渲染安全、artifact 410、1024 宽度关键控件、Tab/Escape 焦点；截图/结果更新 `.omo/evidence/t13-live-*`；仅缺浏览器记录跳过。
+- 文档更新 README/AGENTS/计划，记录 T13 剩余项完成状态。
+
+**剩余验收门槛**：
+
+- **RG1**：行为覆盖测试逐选项通过；CLI compat 快照通过；path metadata 自动测试覆盖所有声明路径；请求上限测试通过；默认值一致。
+- **RG2**：所有写路径有锁保护，并发测试显示一个成功一个 409/预期排队；锁顺序无死锁；JobManager 复验路径；CLI 写操作输出/退出码兼容。
+- **RG3**：apply job 进度/取消/partial mapping 与 artifact 可下载；缺 confirm/plan_hash 409/400；plan_drift 409；UI 使用 job 且旧同步端点保留；apply report 源路径/冻结目录/磁盘空间检查仍通过。
+- **RG4**：指定同步产物均入 registry，缺失/变化 410、重启可查、下载 attachment；operations.jsonl 脱敏/上限/CLI 不写；请求大小上限 413/400。
+- **RG5**：UIState/dirty/409/401/JobTracker 行为通过 Node 单测与 Playwright smoke；7 页面回归与新增场景无 pageerror/console error、零外网；T12 legacy 回归不变。
+- **RG6**：默认 pytest（151 + 新增）与 `-m ml`（8）通过，离线、不写真实语料/不下载真实模型；文档/证据更新；每阶段可独立提交与停止。
+
+**非目标**：不做 T12 旧页迁移、不做 T14 大图/动态筛选、不新增 CLI 功能、不引入远程 SD/云鉴权/多用户/CDN/前端构建链、不删除文件或自动下载模型。
+
 **现状与缺口（按代码实际盘点）**：
 
 - 已有 UI/API：筛选/分页/标注/备注/批量/移动/undo、collect 预览与撤销、冲突解决/忽略、scan 最小任务、路径选择弹窗、导出 labels；API 为 `/api/state|items|action|undo|conflicts*|collect/*|fs/list|jobs/scan`。
