@@ -1023,7 +1023,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 1. **新路由基线与行为矩阵（先做，不删旧页）**
    - 将 `.omo/tools/t12_live_browser.py` 从 `/review` 迁到 `/app` 路由，按场景映射：auth → `/app?token=` bootstrap；filters/single/batch/moves/conflicts/triage-mismatch → `/app#/review`；collect → `/app#/collect`；jobs → `/app#/scan`；picker → `/app#/scan` 与 `/app#/collect`。
-   - 先在 `/app#/review` 仍用 iframe 跑通 10/10 场景，确认 `/app` 侧栏、hash 路由、滚动与 `#review-workbench-frame` 选择器都稳定；新截图/结果写 `.omo/evidence/t12-live-app-*`，保留旧 `/review` 证据。
+   - **iframe 阶段顺序修正**：现有 `t12_live_browser.py` 的 `new_page()` 在页面顶层等待 `#state-info`，场景函数也全部直接调用 `page.locator`，无法直接对 `/app#/review` iframe 内 DOM 复用。第 1 步只把 auth/app shell、collect、jobs、picker 场景迁到 `/app` 路由并跑通，审阅类场景暂留 `/review`；同步改 `new_page()` 的中心等待与标题断言按路由适配（`/app` 页不等待 `#state-info`，改用页面标记/就绪条件）。第 2 步原生模块挂载 `/app#/review` 后，再用完整 10/10 场景跑原生 DOM；保留旧 `/review` 证据，新证据写 `.omo/evidence/t12-live-app-*`。
    - **token/hash 导航修正**：`t12_live_browser.py` 当前 `FixtureServer.navigate_url` 直接请求 `/{route}?token=`；删除 `/review` 后必须先访问 `/app?token=` 完成 cookie 交换，再进入 `#/review`（避免 303 重定向丢失 hash；或验证浏览器保留 hash 后写成明确测试）。`triage_server.py` 的 bootstrap 白名单同步移除 `/review`，测试 `/review?token=` 不再换 cookie。
    - **先补新页面 parity 缺口（已核对代码）**：
      - `/app#/scan` 当前没有旧工作台 `#use-report`“用此报告预览采集”链路，`t12_live_browser.py` 的 jobs 场景依赖它；在扫描页补跨页动作，跳 `#/collect` 并预填 report 路径（hash query 或 sessionStorage 均可），保留旧任务完成后的提示与按钮语义。
@@ -1039,6 +1039,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
    - **生命周期与事件**：模块 `render` 返回 cleanup，路由切换时清理定时器、轮询、事件监听、dialog 与 `AbortController` 进行中的请求；快捷键只在审阅路由生效，输入框、textarea、select、按钮、dialog 或 contenteditable 聚焦时不触发；保留 `G/B/U/Z`、方向键、冲突弹窗、409 重载与 `REVISION` 行为。测试连续切走再切回两次，确认无重复监听、重复提交或轮询泄漏。
    - **状态与兼容读取**：`workbench.js` 的全局 `REVISION`/全局函数改为模块状态或 DOM data 属性，`t12_live_browser.py` 的等待逻辑同步更新；localStorage 的 `sieveJob` 与 `sieveJob:scan` 做兼容读取与键名隔离，避免旧任务恢复丢失或串到新扫描页。
    - **共享前端边界**：优先复用 `/app` 的 `api.js`、错误与 401/409/field_errors 处理、`jobs.js` 轮询和 CSRF meta；旧 workbench 的 `REVISION`/本地状态保留兼容映射；不复制第二套 fetch/错误解析。
+   - **顶层初始化清理**：`workbench.js` 末尾的全局 `document` click/change/keydown 监听、picker 初始化与 `loadItems()`/`pollJob()` 立即调用都要迁入 `mount/cleanup`；删除旧扫描/采集/picker 的 DOM 引用和函数（`#scan-root`、`#job-*`、`#use-report`、`#picker-*` 等），避免缺失节点触发 null 或监听泄漏；加载失败改为写模块内错误容器，不向 `document.body` 注入错误 `<pre>`。
    - **DOM/行为契约清单**：迁移前从旧 `workbench.html` 与 JS 提取关键 ID/动作并做自动检查（Node/静态测试或 Playwright 断言），至少覆盖 `select-filtered`、`invert-page`、`clear-selection`、批量标注/三桶移动、冲突页、`undo`、labels 导出、`G/B/U/Z` 与方向键、picker、`use-report` 与 409 重载。
    - 旧工作台扫描/采集 tab 不进入模块；需要跳转时用 `/app` 路由 (`#/scan`、`#/collect`)，保留"用此报告预览采集"等跨页动作通过 URL/hash 或本地状态衔接。
 
@@ -1051,7 +1052,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 **验收门槛**：
 
-- **行为回归**：T12 10 场景全部在 `/app` 路由通过（审阅、批量、快捷键、冲突 409、三桶移动、undo、扫描 job 与 use-report、采集 preview/commit/undo、picker），场景断言已更新为新页面 DOM，不残留 `#job-status`、`#undo-batch`、`data-picker` 等旧选择器；零 pageerror/console error、零外网；其中快捷键需验证输入框/dialog 聚焦不误触、路由切走再回来无重复监听/定时器泄漏；`/app#/review` 在 1024/1280 宽度关键控件可见且不与 topbar 重叠。
+- **行为回归**：第 1 步 `/app` 的 auth/collect/jobs/picker 场景通过；第 2 步 T12 10 场景全部在 `/app` 路由通过（审阅、批量、快捷键、冲突 409、三桶移动、undo、扫描 job 与 use-report、采集 preview/commit/undo、picker），场景断言已更新为新页面 DOM，不残留 `#job-status`、`#undo-batch`、`data-picker` 等旧选择器，不把 iframe 内场景伪装成顶层 page 测试；零 pageerror/console error、零外网；其中快捷键需验证输入框/dialog 聚焦不误触、路由切走再回来无重复监听/定时器泄漏；`/app#/review` 在 1024/1280 宽度关键控件可见且不与 topbar 重叠。
 - **Parity 与布局**：新扫描页具备“用此报告预览采集”链路，新采集页提交/撤销确认完整，共享 picker 覆盖目录/文件/新建子目录/越界错误；审阅模块加载前后其它 6 个 `/app` 页面样式无回归；`/app` DOM 中 picker 等关键 ID 不重复。
 - **安全与 CSP**：`/app` 仍为 `script-src 'self'`、`style-src 'self'`，审阅模块无 inline `style=`/inline script；CSRF、401、409 revision、field_errors、allow-root、冻结 annotation 只读与操作审计测试通过。
 - **删除完整**：`/review`、`/review?token=` 与 `workbench.html/css/js` 返回 404/不换 cookie 且无引用；`/app#/review` 无 iframe；扫描/采集只有 `/app#/scan` 与 `/app#/collect` 单一入口；覆盖矩阵无 `legacy` 特例；`test_t12_api_contract.py` 不变；T12 工具导航先 token 后 hash 可稳定到达 `#/review`。
