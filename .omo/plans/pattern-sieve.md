@@ -10,7 +10,7 @@
 
 **Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1.5 天；T13 CLI 全功能 UI 覆盖另计约 1 到 1.5 天，需 T10/T11/T12 完成后开始）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4、T10 与 T12（含剩余增强）已完成并验证，144 个 pytest 通过（136 默认 + 8 ml）；T12 第 7 项真实浏览器验收已完成：WSL 内共享 Playwright 1.66.1 + Chromium headless，10/10 场景通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-*.png`；T11 已实现并完成真实基线探索分析（探索性证据见 `.omo/evidence/t11-prompt-analysis.md`），仍待用户受控生成批次验证；T13（CLI 全功能 UI 覆盖）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4、T10 与 T12（含剩余增强）已完成并验证，144 个 pytest 通过（136 默认 + 8 ml）；T12 第 7 项真实浏览器验收已完成：WSL 内共享 Playwright 1.66.1 + Chromium headless，10/10 场景通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-*.png`；T11 已实现并完成真实基线探索分析（探索性证据见 `.omo/evidence/t11-prompt-analysis.md`），仍待用户受控生成批次验证；T13（CLI 全功能 UI 覆盖）与新增 T14（质量评估/回滚/缓存等 7 项增强）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -851,6 +851,70 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - 浏览器不可用：共享 Playwright 已安装，默认 T13 验收必跑；只允许明确记录环境异常跳过，不伪造结果。
 
 **边界**：不新增 CLI 之外功能；不引入远程 SD、云端鉴权、多用户、CDN、前端构建链；不改变 T10/T11/T12 安全边界；不自动下载模型、不自动生成图片、不搬运或删除未确认文件。
+
+## T14：质量评估与长期使用增强（已登记，待实现，约 4 到 6 天）
+
+**定位**：补齐 T1 到 T13 之外、实际使用中缺失的评估、回滚、增量缓存和复核体验。不自动删除、不自动生成图片、不调用远程 SD；沿用全部现有安全边界与默认离线测试要求。
+
+### 1. `sieve eval`：人工标签评估机器 verdict 与阈值
+
+- 输入：`report.json`（可多份合并）+ `labels.tsv`（含版本 manifest 校验），标签读取复用 `labels.py`；支持 `--splits`、`--labels`、`--config`（可选，应用当前 TOML 阈值后对可重算阈值做说明）、`--out`、`--min-support`。
+- 输出人工标签与机器 verdict/flag 的对照：
+  - 混淆矩阵（人工 good/bad × 机器 keep/review/reject，review 单列）、good/bad precision/recall、keep/review/reject 分布及 Wilson CI。
+  - 每个维度/flag 对人工 bad 的命中率、误杀 good 率、precision、冲突标记（复用 T11 统计口径）。
+  - 按 source / split 分层，标记样本不足与来源混杂。
+  - 对可由 report measures 重算的阈值（至少 aesthetic 阈值、density/edge 等已有 measures 阈值，具体以 report measures 可得项为准）做 sweep，输出每个候选阈值的人工 good/bad 结果；无法从 report 重算的维度只做诊断并明确说明，不伪造结果。
+  - 支持对比当前 `sieve.toml` 与默认配置下的判定变化（若 `--config` 提供）。
+- 产物：`eval.json` / `eval.tsv` / `eval.md`（原子写，schema_version、输入 revision/hash、config_hash、summary、confusion、flags、features、threshold_sweep、warnings）。真实 161 标签运行结果只写入 `.omo/evidence/t14-eval/`，不写单元测试真实语料。
+- 测试（合成夹具）：混淆矩阵/指标/Wilson CI、多 report 合并、标签口径（review 排除）、sha mismatch/unmatched/no_prompt、阈值 sweep 边界、确定性输出、CLI 与 service 测试。
+- 验收：在真实 `annotation/labels.tsv` + 两份基线 report 上能输出可复现的评估表，并给出阈值建议但不自动改 `sieve.toml`。
+
+### 2. `sieve apply --undo mapping.tsv`：搬运回滚
+
+- 复用 `mover.py` 的 SHA-256 校验和不覆盖原则；读取 `mapping.tsv`（兼容旧批次），执行前逐项校验目标存在、目标 sha 与 mapping 中记录的哈希一致、原位置无同名文件；任一不一致整批拒绝并列出冲突，不留半搬状态。
+- `--yes` 前默认 dry-run 预览回滚计划；只把文件从目标搬回 source，不删除任何文件；回滚结果写 `apply-undo` 日志或 mapping `.undo.jsonl`，并记录失败原因。
+- 不修改 `report.json` 或原始 `mapping.tsv`；允许重复执行时只处理已完成的项并提示状态。
+- 测试：成功回滚、目标缺失、目标 sha 变化、原位置被占用、部分失败整体拒绝、dry-run 不搬、CLI/service 退出码。
+
+### 3. 增量扫描 / 结果缓存
+
+- 新增按图片缓存维度结果：key 包含文件绝对路径、size、mtime_ns、实际 sha256、config_hash、model_manifest_hash、维度版本；缓存目录默认 `~/.cache/pattern-sieve/scan-cache`，支持 `--cache-dir`、`--no-cache`、`--refresh`，CLI/UI scan 共用。
+- 命中缓存时跳过重复解码/模型推理，但每次仍重新验证文件存在于路径并重新生成 report；配置、模型或文件变化自动失效；缓存不写 `annotation/`，不进入 git，损坏/无法解析缓存项自动忽略并重建。
+- 进度仍按扫描图片总数显示；`should_cancel` 检查缓存路径与 normal 路径。并发扫描同一缓存目录用锁/临时文件原子写，避免损坏；缓存容量可配置上限并可清理旧项（只清理缓存文件，不触碰图片）。
+- 测试：缓存命中跳过测量（fake/计数器）、文件 mtime/sha/config/model 变化失效、损坏缓存重建、--no-cache/--refresh、并发写缓存不损坏、报告输出与原扫描一致、离线默认测试无模型依赖。
+
+### 4. 重复簇工作流
+
+- report/工作台按 duplicates 维度形成簇：显示簇 ID、代表图、成员、dHash 距离、是否 SHA 相同；保留单图 flag 兼容。
+- 报告新增 `duplicate_clusters`（在 JSON/TSV/MD 与工作台 JSON 中可用）；工作台增加簇视图/筛选，可人工选择代表图，把其余成员批量移到 `review` 或独立 `duplicate` 桶；冻结 annotation 只能标注不能移动，普通 triage 工作区继续走现有批量移动/undo/WAL。
+- 不做自动删除；阈值/簇大小来自 duplicates 维度配置，UI 只读展示与人工决策。
+- 测试：合成近重复/精确重复簇、代表图选择、移动/undo、冻结拒绝、无簇时空状态。
+
+### 5. 提示词变体归属追踪
+
+- `prompt-variants` 输出 manifest 增加稳定 `variant_id`（如 `base01/drop_repeat_pattern`）与 prompt 文件 hash；新增导入/标注入口：新批次导入 triage 或标签时可按 manifest 记录 `variant_id`（`source` 或独立字段/import-log，不污染 note 与人工 label）。
+- `sieve compare` 新增 `--before-variants` / `--after-variants` 或从标签/import-log 读取 variant 归属，按 variant 分组输出人工 good 率、样本量与 Wilson CI；无归属时退化为整体对比并警告。
+- 测试：manifest 解析、variant 归属写入 labels/import-log、compare 按 variant 分组、缺失/重复归属处理、T11 现有测试回归。
+
+### 6. 工作台大图预览与动态筛选
+
+- 现有 T12/T13 卡片增加点击灯箱/大图预览：显示原图（受路径白名单约束）、上一张/下一张、键盘 Esc/左右、加载失败友好提示；不复制图片、不写 `annotation/`。缩略图仍按需缓存。
+- 筛选下拉从当前 report/labels 动态生成：所有 flag code、verdict、split、source、bucket、冲突类型；支持多选/组合与搜索，不再硬编码 flag 列表。保持现有 URL/hash 状态与分页，刷新后筛选条件尽量保留。
+- 大图与动态筛选沿用静态前端模块（T13 架构），API 只读；默认测试覆盖 API 与 HTML/JS 契约，真实浏览器 smoke 走共享 Playwright，缺浏览器记录跳过。
+- 测试：动态筛选参数组合、flag 动态发现、灯箱状态与键盘、越界文件名/缺失图错误、T12 工作台回归。
+
+### 7. `sieve doctor` 环境与数据诊断
+
+- 新命令与 `/api/about` 诊断摘要：检查 Python 版本、依赖（Pillow/numpy/可选 ML/OCR）、模型 manifest 与缓存文件哈希、OCR 资源、磁盘空间、`sieve.toml` 合法性与 hash、annotation labels/images sha 一致性、冲突计数、allow-root 权限、Playwright 工具是否可用（仅提示，不作为运行依赖）。
+- 输出分级 `ok / warn / error` 中文原因与建议命令；只读检查，不自动修复、不下载模型、不改配置或标注；退出码：全部 ok 0，有 warn 0（或按选项 `--strict` 非零），有 error 1。
+- 测试：正常/缺配置/模型哈希错误/标签 sha 不一致/磁盘或权限异常合成场景；不访问网络。
+
+### 依赖与实施顺序
+
+- 阶段 T14A（评估与回滚，约 1.5 天）：`eval` + `apply --undo`；依赖 T9/T10/T11/T12 现有标签/报告/搬运。
+- 阶段 T14B（缓存与实验归属，约 1.5 到 2 天）：增量扫描缓存 + variant 归属追踪；依赖 T11 variants manifest 与 T13 服务层（如 T13 尚未完成，可先在 CLI 实现）。
+- 阶段 T14C（复核体验与诊断，约 1 到 2 天）：重复簇工作流 + 大图预览/动态筛选 + `doctor`；大图/动态筛选建议在 T13 静态前端架构后进行。
+- 每阶段独立可停点，默认 `pytest` + `-m ml` 通过；不引入远程 SD、云鉴权、多用户、CDN、前端构建链；不删除原图或自动修改配置/标签。
 
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE.
