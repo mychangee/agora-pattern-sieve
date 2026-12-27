@@ -66,6 +66,8 @@ class ImageRecord:
     verdict: Verdict = "keep"
     decode_ok: bool = True
     warnings: list[str] = field(default_factory=list)
+    duplicate_clusters: list[dict[str, Any]] = field(default_factory=list)
+    duplicate_clusters_ready: bool = False
 
 
 class Dimension(Protocol):

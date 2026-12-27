@@ -10,7 +10,7 @@
 
 **Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1.5 天；T13 CLI 全功能 UI 覆盖另计约 1 到 1.5 天，需 T10/T11/T12 完成后开始）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-27）：T1 到 T9、F1 到 F4、T10、T11（代码与基线分析，待用户受控生成批次验证）、T12（含剩余增强）、T13（含 R1-R4 与 `/legacy` 清理）均已完成；160 默认 + 8 ml 测试通过。T12 真实浏览器验收：共享 Playwright 1.66.1 + Chromium headless，10/10 场景在 `/` 与 `/review` 通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-static-report.md`；T11 基线证据见 `.omo/evidence/t11-prompt-analysis.md`；T13 静态审阅工作台已完成；T15 已完成：审阅模块原生并入 `/app#/review`，`/review`、旧 `workbench.html/css/js`、iframe 与 `/legacy`/旧 `_html_page` 已删除，`/app` 唯一入口、`/` 303 重定向到 `/app`；T12 10 场景与 T13 smoke 在 `/app` 原生路由通过，legacy API 写路由有操作审计，CLI conflicts 有写锁。T14 进展：T14A（eval、apply --undo）与 T14B（增量缓存、variant 归属）已实现；T14C 已实现重复簇 report/TSV/API、工作台簇视图与代表图/移 review 交互、`/api/facets` 多选筛选与 hash query/sessionStorage 状态、`/api/image`、审阅灯箱、动态筛选选项、`sieve doctor`/`GET /api/doctor` 缓存与配置页诊断。T14 优化清单已修 variant 映射范围、CLI 冻结保护、cache-dir 边界、write_html 簇展示、facets verdict、doctor query、compare variant UI、缓存清理周期。剩余：duplicates 共享聚类计算优化、原图流式/缓存响应、真实 161 标签 eval 证据与端到端验证补齐。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-27）：T1 到 T9、F1 到 F4、T10、T11（代码与基线分析，待用户受控生成批次验证）、T12（含剩余增强）、T13（含 R1-R4 与 `/legacy` 清理）均已完成；160 默认 + 8 ml 测试通过。T12 真实浏览器验收：共享 Playwright 1.66.1 + Chromium headless，10/10 场景在 `/` 与 `/review` 通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-static-report.md`；T11 基线证据见 `.omo/evidence/t11-prompt-analysis.md`；T13 静态审阅工作台已完成；T15 已完成：审阅模块原生并入 `/app#/review`，`/review`、旧 `workbench.html/css/js`、iframe 与 `/legacy`/旧 `_html_page` 已删除，`/app` 唯一入口、`/` 303 重定向到 `/app`；T12 10 场景与 T13 smoke 在 `/app` 原生路由通过，legacy API 写路由有操作审计，CLI conflicts 有写锁。T14 进展：T14A（eval、apply --undo）与 T14B（增量缓存、variant 归属）已实现；T14C 已实现重复簇 report/TSV/API、工作台簇视图与代表图/移 review 交互、`/api/facets` 多选筛选与 hash query/sessionStorage 状态、`/api/image` 流式响应、审阅灯箱、动态筛选选项、`sieve doctor`/`GET /api/doctor` 缓存与配置页诊断。T14 优化清单已修 variant 映射范围、CLI 冻结保护、cache-dir 边界、write_html 簇展示、facets verdict、doctor query、compare variant UI、缓存清理周期、duplicates 共享聚类计算与 `/api/image` 流式响应；真实 161 标签 `sieve eval` 证据已写入 `.omo/evidence/t14-eval/`。剩余仅少量端到端验证补强。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -949,7 +949,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 **边界**：不新增 CLI 之外功能；不引入远程 SD、云端鉴权、多用户、CDN、前端构建链；不改变 T10/T11/T12 安全边界；不自动下载模型、不自动生成图片、不搬运或删除未确认文件。
 
-## T14：质量评估与长期使用增强（T14A/T14B/T14C 主体与优化清单已实现，约 6 到 8 天）
+## T14：质量评估与长期使用增强（已实现；约 6 到 8 天）
 
 **定位**：补齐 T1 到 T13 之外、实际使用中缺失的评估、回滚、增量缓存和复核体验。不自动删除、不自动生成图片、不调用远程 SD；沿用全部现有安全边界与默认离线测试要求。
 
@@ -970,7 +970,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 **实现记录（2026-12-27）**：T14A 已落地 `service_eval.py`（`sieve eval` 混淆矩阵、两种 bad 检出、Wilson CI、flag 诊断、source/split 分层、阈值 sweep、CSP/API/CLI/UI 表单）与 `service_apply.apply_undo`（mapping `sha256` 列、旧 mapping 策略、partial 拒绝、全量预检、重复执行幂等、undo 日志、`GET/POST /api/eval`、`POST /api/apply/undo` 与 UI 控件）。新增 `tests/test_t14_eval_undo.py`，默认 164 测试通过。
 
-**实现记录补充（T14B/T14C 主体）**：新增 `scan_cache.py` 并接入 `pipeline.py`/`service_scan.py`/扫描 job/CLI/UI（pre-finish 缓存、artifacts JSON 编解码、模型 fingerprint、LRU、`--cache-dir/--no-cache/--refresh/--cache-max-mb`）；`prompt-variants` 写稳定 `variant_id` 与 `variant-map.jsonl`，`compare` 支持 variant 分组，`triage import/import-labels` 支持 `--variant-map/--variant-id` 并写入 `meta/variant-map.jsonl`。`report.py` 生成 `duplicates.tsv` 与 `duplicate_clusters`，新增 `/api/facets`、`/api/image/<filename>`、`/api/duplicates`、审阅灯箱/动态 flag 选项、`sieve doctor` 与 `/api/doctor`/配置页诊断。新增 `tests/test_t14_cache_variants.py`、`tests/test_t14_extra.py`。剩余工作台簇视图/代表图移动和多选组合筛选交互待补。
+**实现记录补充（T14B/T14C 与优化）**：新增 `scan_cache.py` 并接入 `pipeline.py`/`service_scan.py`/扫描 job/CLI/UI（pre-finish 缓存、artifacts JSON 编解码、模型 fingerprint、按时间/计数清理、`--cache-dir/--no-cache/--refresh/--cache-max-mb`）；`prompt-variants` 写稳定 `variant_id` 与 `variant-map.jsonl`，`compare` 支持 variant 分组，`triage import/import-labels` 支持 `--variant-map/--variant-id` 并只写本次导入行到 `meta/variant-map.jsonl`。`report.py` 生成 `duplicates.tsv` 与共享 `duplicate_clusters`，新增 `/api/facets`、`/api/image/<filename>`（流式）、`/api/duplicates`、审阅簇视图/代表图移动/多选筛选 hash 状态/灯箱、`sieve doctor` 与 `/api/doctor` 缓存/配置页诊断；CLI `apply --undo` 与 `cache-dir` 边界保护已补。真实 161 标签 `sieve eval` 证据写入 `.omo/evidence/t14-eval/`。默认测试使用 `TMPDIR=/dev/shm/zone-tests` 可避开环境 `zonezap` 删除 `Zone.Identifier` 的干扰，172 passed + 8 ml passed。
 
 ### 1. `sieve eval`：人工标签评估机器 verdict 与阈值
 

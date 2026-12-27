@@ -38,6 +38,7 @@ BASE_HEADERS = {
 
 MAX_BODY = 2 * 1024 * 1024
 MAX_THUMB_BYTES = 100 * 1024 * 1024
+MAX_IMAGE_BYTES = 50 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
 MAX_REPORT_BYTES = 50 * 1024 * 1024
 MAX_REPORT_IMAGES = 20000
@@ -473,6 +474,29 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _send_file(self, status: int, path: Path, content_type: str, extra: dict[str, str] | None = None) -> None:
+        size = path.stat().st_size
+        extra_headers = extra or {}
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(size))
+        for key, value in BASE_HEADERS.items():
+            self.send_header(key, value)
+        if "Content-Security-Policy" not in extra_headers:
+            self.send_header("Content-Security-Policy", _csp_header())
+        for key, value in extra_headers.items():
+            self.send_header(key, value)
+        self.end_headers()
+        try:
+            with path.open("rb") as handle:
+                while True:
+                    chunk = handle.read(1 << 20)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def _json(self, status: int, payload: Any, extra: dict[str, str] | None = None) -> None:
         self._send(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"), extra=extra)
 
@@ -742,10 +766,10 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                 image_path = self.server.store.find_image(raw_name, row.get("location", "") if row else "")
                 if image_path is None or not image_path.is_file():
                     raise NotFoundError(f"找不到图片：{raw_name}", code="missing_file")
-                if image_path.stat().st_size > MAX_THUMB_BYTES:
+                if image_path.stat().st_size > MAX_IMAGE_BYTES:
                     raise TriageError("图片过大", code="payload_too_large", status=413)
                 ctype = mimetypes.guess_type(image_path.name)[0] or "application/octet-stream"
-                self._send(200, image_path.read_bytes(), ctype)
+                self._send_file(200, image_path, ctype, extra={"Cache-Control": "private, max-age=60"})
                 return
             if path.startswith("/api/thumb/"):
                 raw_name = urllib.parse.unquote(path[len("/api/thumb/") :])

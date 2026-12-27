@@ -51,90 +51,32 @@ class DuplicatesDimension:
         records: list[ImageRecord],
         config: dict[str, Any],
     ) -> dict[Path, list[Flag]]:
-        usable: list[tuple[ImageRecord, dict[str, Any]]] = []
-        for record in records:
-            for result in record.results:
-                if result.dimension == "duplicates" and "dhash_bits" in result.artifacts:
-                    usable.append((record, result.artifacts))
-                    break
-        if not usable:
-            return {}
-
-        parent = list(range(len(usable)))
-
-        def find(x: int) -> int:
-            while parent[x] != x:
-                parent[x] = parent[parent[x]]
-                x = parent[x]
-            return x
-
-        def union(a: int, b: int) -> None:
-            ra, rb = find(a), find(b)
-            if ra != rb:
-                parent[rb] = ra
-
-        edges: list[dict[str, Any]] = []
-        exact_seen: dict[str, int] = {}
-        for idx, (record, art) in enumerate(usable):
-            key = record.sha256
-            if key in exact_seen:
-                union(idx, exact_seen[key])
-                edges.append({"i": idx, "j": exact_seen[key], "kind": "exact", "dhash": 0, "color_delta": 0.0, "zmad": 0.0})
-            else:
-                exact_seen[key] = idx
-
-        for i in range(len(usable)):
-            rec_i, art_i = usable[i]
-            for j in range(i + 1, len(usable)):
-                rec_j, art_j = usable[j]
-                if rec_i.sha256 == rec_j.sha256:
-                    continue
-                dist = int((art_i["dhash_bits"] ^ art_j["dhash_bits"]).bit_count())
-                if dist > config["dhash_max"]:
-                    continue
-                color_delta = float(np.linalg.norm(art_i["mean_rgb"] - art_j["mean_rgb"]))
-                zmad = float(np.mean(np.abs(art_i["zsig"] - art_j["zsig"])))
-                if color_delta <= config["color_delta_max"] and zmad <= config["zmad_max"]:
-                    union(i, j)
-                    edges.append(
-                        {
-                            "i": i,
-                            "j": j,
-                            "kind": "near",
-                            "dhash": dist,
-                            "color_delta": color_delta,
-                            "zmad": zmad,
-                        }
-                    )
-
-        components: dict[int, list[int]] = {}
-        for idx in range(len(usable)):
-            components.setdefault(find(idx), []).append(idx)
-
+        clusters = build_duplicate_clusters(records, config)
+        by_name = {record.rel_path.as_posix(): record for record in records}
         flags: dict[Path, list[Flag]] = {}
-        for members in components.values():
-            if len(members) < 2:
-                continue
-            member_set = set(members)
-            member_edges = [e for e in edges if e["i"] in member_set and e["j"] in member_set]
-            exact = all(usable[i][0].sha256 == usable[members[0]][0].sha256 for i in members)
-            representative_idx = max(members, key=lambda i: self._tech_score(usable[i]))
-            names = sorted(usable[i][0].rel_path.as_posix() for i in members)
-            for idx in members:
-                record = usable[idx][0]
-                others = [n for n in names if n != record.rel_path.as_posix()]
+        for cluster in clusters:
+            members = cluster.get("members") or []
+            representative = cluster.get("representative") or (members[0] if members else "")
+            exact = bool(cluster.get("exact"))
+            edges = cluster.get("edges") or []
+            for name in members:
+                record = by_name.get(name)
+                if record is None:
+                    continue
+                others = [item for item in members if item != name]
                 code = "exact_duplicate" if exact else "near_duplicate"
                 evidence: dict[str, Any] = {
-                    "cluster": names,
-                    "representative": usable[representative_idx][0].rel_path.as_posix(),
+                    "cluster": list(members),
+                    "representative": representative,
+                    "cluster_id": cluster.get("cluster_id", ""),
                 }
-                if member_edges:
-                    evidence["min_dhash"] = min(e["dhash"] for e in member_edges)
-                    evidence["min_color_delta"] = min(e["color_delta"] for e in member_edges)
-                    evidence["min_zmad"] = min(e["zmad"] for e in member_edges)
+                if edges:
+                    evidence["min_dhash"] = min(int(edge.get("dhash", 0)) for edge in edges)
+                    evidence["min_color_delta"] = min(float(edge.get("color_delta", 0.0)) for edge in edges)
+                    evidence["min_zmad"] = min(float(edge.get("zmad", 0.0)) for edge in edges)
                 reason = (
                     f"与 {len(others)} 张图构成{'精确' if exact else '近'}重复簇"
-                    f"（代表：{evidence['representative']}）"
+                    f"（代表：{representative}）"
                 )
                 flags.setdefault(record.path, []).append(
                     Flag(
@@ -145,6 +87,9 @@ class DuplicatesDimension:
                         evidence=evidence,
                     )
                 )
+        for record in records:
+            record.duplicate_clusters = clusters
+            record.duplicate_clusters_ready = True
         return flags
 
     @staticmethod
@@ -162,6 +107,8 @@ def build_duplicate_clusters(records, config: dict[str, Any] | None = None) -> l
     """Build deterministic duplicate cluster metadata from already-measured records."""
     import hashlib
 
+    if records and getattr(records[0], "duplicate_clusters_ready", False):
+        return list(records[0].duplicate_clusters)
     cfg = {"dhash_max": 10, "color_delta_max": 10.0, "zmad_max": 0.15}
     if config:
         cfg.update({k: config[k] for k in cfg if k in config})

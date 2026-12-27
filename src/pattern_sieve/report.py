@@ -99,7 +99,11 @@ def build_report(records: list[ImageRecord], root: Path, config: dict[str, Any])
         "config_hash": config_hash(config),
         "model_manifest_hash": manifest_hash(),
         "config": config,
-        "duplicate_clusters": build_duplicate_clusters(ordered, config.get("duplicates")),
+        "duplicate_clusters": (
+            list(ordered[0].duplicate_clusters)
+            if ordered and getattr(ordered[0], "duplicate_clusters_ready", False)
+            else build_duplicate_clusters(ordered, config.get("duplicates"))
+        ),
         "images": [record_to_dict(r) for r in ordered],
     }
 
