@@ -27,7 +27,6 @@ from .triage import (
 )
 from .triage_jobs import JobManager
 from .web import WebContext, dispatch_route
-from .web.routes_core import WORKBENCH_CSP, workbench_document
 from .workspace import ArtifactRegistry, OperationLock, record_operation
 
 BASE_HEADERS = {
@@ -583,7 +582,7 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                     b"",
                     "text/plain; charset=utf-8",
                     extra={
-                        "Location": path,
+                        "Location": "/app" if path == "/" else path,
                         "Set-Cookie": f"sieve_session={self.server.token}; HttpOnly; SameSite=Strict; Path=/",
                     },
                 )
@@ -592,12 +591,7 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                 if not self._authorized():
                     self._json(401, {"ok": False, "code": "unauthorized", "message": "需要 token"})
                     return
-                self._send(
-                    200,
-                    workbench_document(self.server.token).encode("utf-8"),
-                    "text/html; charset=utf-8",
-                    extra={"Content-Security-Policy": WORKBENCH_CSP},
-                )
+                self._send(303, b"", "text/plain; charset=utf-8", extra={"Location": "/app"})
                 return
             if not self._authorized():
                 self._json(401, {"ok": False, "code": "unauthorized", "message": "需要 token"})

@@ -210,15 +210,15 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 
 反馈方式：把标注文件放到项目内或告知路径即可，本机读取，不上传网络。只给路径、标注分布、改动前后指标与仍然抓不到的样本，不承诺超出样本量的泛化效果。
 
-## 新工作台（T13，第一阶段）
+## 本地工作台（T13）
 
-`sieve triage serve annotation` 现在会打印审阅工作台 URL 和新工作台 `/app?token=...` URL：
+`sieve triage serve annotation` 现在只打印统一工作台 URL `/app?token=...`：
 
 - `/app` 侧栏页面：扫描、审阅与标注、候选采集、归档搬运、模型管理、提示词分析、配置与关于。
 - 新 API 包括 `/api/about`、`/api/config/preview`、`/api/scan/config-preview`、`/api/models/list|verify`、`/api/jobs/models-fetch`、`/api/jobs/prompt-report`、`/api/apply/preview|commit`、`/api/prompt/variants|compare`、`/api/triage/*`、`/api/actions` 与白名单 `/api/artifacts/<id>/<name>`。
-- `/` 与 `/review` 使用静态审阅工作台（`/app#/review` 以 iframe 挂载），`/app` 为新工作台壳；T13 已完成。
+- `/app` 是唯一工作台入口（侧栏 7 页面）；`/app#/review` 以 iframe 挂载 `/review` 的静态审阅工作台。
 - 本阶段共有 160 默认测试 + 8 ml 测试；真实浏览器 smoke 工具在 `.omo/tools/t13_live_browser.py`，证据在 `.omo/evidence/t13-live-*`。
-- 旧 `_html_page` 内联实现与 `/legacy` 回退已删除；静态页使用 `script-src 'self'` CSP。
+- `/` 不再提供独立工作台，访问会 303 重定向到 `/app`；`/review` 仅作为 `/app#/review` 的内部 iframe 目标保留；旧 `_html_page` 与 `/legacy` 回退已删除；静态页使用 `script-src 'self'` CSP。
 
 ## 标注与审阅工作台（T12）
 

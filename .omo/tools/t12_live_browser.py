@@ -360,7 +360,7 @@ class FixtureServer:
         self._reader = threading.Thread(target=reader, daemon=True)
         self._reader.start()
         deadline = time.monotonic() + timeout
-        pattern = re.compile(r"(http://127\.0\.0\.1:(\d+)/\?token=([A-Za-z0-9_\-]+))")
+        pattern = re.compile(r"(http://127\.0\.0\.1:(\d+)/app\?token=([A-Za-z0-9_\-]+))")
         while time.monotonic() < deadline:
             try:
                 line = self._queue.get(timeout=max(0.05, deadline - time.monotonic()))
@@ -379,8 +379,7 @@ class FixtureServer:
         raise AssertionError(f"server 未在 {timeout}s 内输出 token URL：\n" + "\n".join(self.lines))
 
     def navigate_url(self, route: str) -> str:
-        path = "/" if route == "root" else f"/{route}"
-        return f"{self.base_url}{path}?token={self.token}"
+        return f"{self.base_url}/{route}?token={self.token}"
 
     def stop(self) -> None:
         if self.proc is None:
@@ -432,7 +431,7 @@ class ScenarioState:
         self.expected_http.append(contains)
 
 
-def new_page(browser, server: FixtureServer, state: ScenarioState, *, token_url: bool = True, route: str = "root"):
+def new_page(browser, server: FixtureServer, state: ScenarioState, *, token_url: bool = True, route: str = "review"):
     from playwright.sync_api import expect
 
     context = browser.new_context(viewport={"width": 1280, "height": 900})
@@ -556,7 +555,7 @@ def scenario_auth(ctx, scratch: Path, server: FixtureServer, state: ScenarioStat
 
     current = page.url.split("?")[0].rstrip("/")
     assert "token=" not in page.url
-    assert current in (server.base_url.rstrip("/"), server.base_url.rstrip("/") + "/review")
+    assert current == server.base_url.rstrip("/") + "/review"
     expect(page.locator("h1")).to_contain_text("审阅工作台")
     expect(page.locator("#items .card").first).to_be_visible()
     cookies = state.context.cookies()
@@ -972,7 +971,7 @@ SCENARIOS = [
 ]
 
 
-def run_scenario(browser, template: Path, spec: dict, route: str = "root") -> dict:
+def run_scenario(browser, template: Path, spec: dict, route: str = "review") -> dict:
     name = spec["name"]
     started = now_iso()
     t0 = time.monotonic()
@@ -1203,7 +1202,7 @@ def main() -> int:
     parser.add_argument("--keep-fixtures", action="store_true")
     parser.add_argument("--update-report", action="store_true", help="update Markdown report from results")
     parser.add_argument("--rebuild-fixtures", action="store_true")
-    parser.add_argument("--route", choices=("root", "review"), default="root", help="workbench route to verify")
+    parser.add_argument("--route", choices=("review",), default="review", help="workbench route to verify")
     args = parser.parse_args()
 
     browsers_path = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")

@@ -84,7 +84,7 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fet
 - CLI 与新 `/app` UI 共用 `service_*`；错误经 `errors.py` 映射 HTTP/退出码；新路由在 `web/routes_*.py` 注册并声明 `dangerous/confirm_field/path_fields`。
 - `workspace.py` 提供共享/独占操作锁与持久化 ArtifactRegistry；新 API 产物下载只按 registry id/name，强制 attachment，缺失/变化 410；CLI 默认不写 registry。
 - `/app` 静态前端使用原生 ES modules，`script-src 'self'`；旧 `/` 审阅页保留且旧 API 保持兼容；所有新路径走 `--allow-root`。
-- 当前 T13 状态：已完成；`/`、`/review`、`/app#/review` 使用静态工作台；`/legacy` 与旧 `_html_page` 已删除；legacy API 写路由有操作审计，CLI conflicts 有写锁。
+- 当前 T13 状态：已完成；`/app` 是唯一工作台入口（`/app#/review` iframe 挂载 `/review` 静态审阅工作台），`/` 303 重定向到 `/app`，`/review` 仅作内部 iframe 目标；`/legacy` 与旧 `_html_page` 已删除；legacy API 写路由有操作审计，CLI conflicts 有写锁。
 
 ## T12 约定
 

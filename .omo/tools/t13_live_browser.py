@@ -84,7 +84,7 @@ def start_server(scratch: Path):
         if line is None:
             break
         lines.append(line)
-        match = re.search(r"审阅工作台：http://127\.0\.0\.1:(\d+)/\?token=([A-Za-z0-9_\-]+)", line)
+        match = re.search(r"工作台：http://127\.0\.0\.1:(\d+)/app\?token=([A-Za-z0-9_\-]+)", line)
         if match:
             port, token = int(match.group(1)), match.group(2)
             break

@@ -84,11 +84,13 @@ def test_auth_host_headers_and_page(tmp_path: Path):
         status, _, _ = request(server, "GET", "/api/state", headers={"Host": "evil.example"})
         assert status == 403
         status, raw, headers = request(server, "GET", "/?token=tok", auth=False)
-        assert status == 303 and headers.get("location") == "/"
+        assert status == 303 and headers.get("location") == "/app"
         assert "sieve_session=tok" in headers.get("set-cookie", "")
         status, _, _ = request(server, "GET", "/?token=tok", auth=False)
         assert status == 401
         status, raw, headers = request(server, "GET", "/", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 303 and headers.get("location") == "/app"
+        status, raw, headers = request(server, "GET", "/review", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 200 and "审阅工作台".encode() in raw
         assert b"/static/workbench.js" in raw and b'name="csrf-token"' in raw
         csp = headers.get("content-security-policy", "")

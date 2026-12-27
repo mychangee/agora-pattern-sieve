@@ -85,10 +85,10 @@ def test_app_shell_static_bootstrap_and_auth(tmp_path: Path):
         status, _, headers = req(server, "GET", "/app?token=tok", auth=False)
         assert status == 303 and headers["location"] == "/app"
         assert "sieve_session=tok" in headers["set-cookie"]
-        status, raw, headers = req(server, "GET", "/", auth=False, headers={"Cookie": "sieve_session=tok"})
-        assert status == 200 and b"/static/workbench.js" in raw and b'name="csrf-token"' in raw
+        status, _, headers = req(server, "GET", "/", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 303 and headers["location"] == "/app"
         status, root_raw, _ = req(server, "GET", "/review", auth=False, headers={"Cookie": "sieve_session=tok"})
-        assert status == 200 and b"/static/workbench.js" in root_raw
+        assert status == 200 and b"/static/workbench.js" in root_raw and b'name="csrf-token"' in root_raw
         status, _, _ = req(server, "GET", "/legacy", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 404
         status, _, _ = req(server, "GET", "/static/legacy-workbench.html", auth=False, headers={"Cookie": "sieve_session=tok"})

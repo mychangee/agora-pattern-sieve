@@ -497,9 +497,8 @@ def triage_serve_command(
     except TriageError as exc:
         typer.echo(f"错误：{exc}", err=True)
         raise typer.Exit(2)
-    url = f"http://127.0.0.1:{server.port}/?token={server.token}"
-    typer.echo(f"审阅工作台：{url}")
-    typer.echo(f"新工作台：http://127.0.0.1:{server.port}/app?token={server.token}")
+    url = f"http://127.0.0.1:{server.port}/app?token={server.token}"
+    typer.echo(f"工作台：{url}")
     typer.echo("按 Ctrl+C 停止。")
     try:
         server.serve_forever()
