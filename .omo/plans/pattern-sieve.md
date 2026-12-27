@@ -1049,17 +1049,19 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 3. **切换、删除旧路由与清理命名**
    - `/app#/review` 原生模块通过 10/10 T12 场景与 T13 smoke 后，再删除 `/review` 路由、`workbench_document`、`WORKBENCH_CSP`、`static/workbench.html|css|js`、iframe 与 `.workbench-frame`；`/` 继续 303 到 `/app`，未知 `/review` 与旧静态文件返回 404。
    - 保留并继续测试 T12 API 契约：`/api/state|items|action|undo|conflicts*|collect/*|fs/list|thumb/*|labels/export`；不改变状态格式、操作审计与安全边界；在 `test_t12_api_contract.py` 覆盖新模块实际调用的全部端点。
+   - **呼叫方清点后再删代码**：删除旧 workbench JS 前逐一 grep 其调用/使用的 API 路径与 helper，确认新审阅模块、`/app#/scan|collect` 与 `jobs.js` 已覆盖；被用的 T12 API 不在 T15 顺手删除，仅删除无调用者的旧页面 helper/路由/静态文件。
    - 清理 `ui_coverage.py` 的 `ui_page: "legacy"`、`legacy-label`、`legacy-conflicts` 命名，改为实际 `/app` 页面映射；移除 `test_t13_coverage.py` 的 `legacy` 特例并校验覆盖矩阵仍完整；`_record_legacy_operation` 可重命名但审计参数脱敏/保留上限不变。
    - 更新 `tests/test_triage_fs.py` 的页面契约：picker 字段/`PICKER_FIELDS` 改测 `/app` 的 `index.html` + `picker.js` + `scan.js`/`collect.js`，不再要求出现在审阅模块内；新增 `/review`、`/review?token=`、`/static/workbench.html|css|js` 返回 404 或 401 断言；更新 `test_triage_server.py`/`test_triage_enhancements.py` 中 `/review` 响应断言为 `/app` 壳 + 模块文件；`t13_live_browser.py` 去掉直接访问 `/review`，改为断言 `/app#/review` 无 iframe、单 picker dialog、卡片与关键交互存在。
    - 更新 README、AGENTS、T13/T15 状态与证据说明；grep 确认无 `/review`、`workbench.*`、`ui_page: "legacy"`、`.workbench-frame` 残留引用（历史计划文本除外）。
+   - **静态质量闸门**：新审阅模块 HTML/JS 模板中无 inline `style=`（包括 JS 拼接的 `style="..."`），模块顶层无 `document.addEventListener`/立即 `loadItems`，无 `window.REVISION` 依赖，全部 `node --check` 通过；`t13_live_browser.py` 不再使用 `frame_locator`，并断言 `/app#/review` 页面中 iframe 数量为 0。
 
 **验收门槛**：
 
 - **行为回归**：第 1 步 `/app` 的 auth/collect/jobs/picker 场景通过；第 2 步 T12 10 场景全部在 `/app` 路由通过（审阅、批量、快捷键、冲突 409、三桶移动、undo、扫描 job 与 use-report、采集 preview/commit/undo、picker），场景断言已更新为新页面 DOM，不残留 `#job-status`、`#undo-batch`、`data-picker` 等旧选择器，不把 iframe 内场景伪装成顶层 page 测试；零 pageerror/console error、零外网；其中快捷键需验证输入框/dialog 聚焦不误触、路由切走再回来无重复监听/定时器泄漏；`/app#/review` 在 1024/1280 宽度关键控件可见且不与 topbar 重叠。
-- **Parity 与布局**：新扫描页具备“用此报告预览采集”链路，新采集页提交/撤销确认完整，共享 picker 覆盖目录/文件/新建子目录/越界错误；审阅模块加载前后其它 6 个 `/app` 页面样式无回归；`/app` DOM 中 picker 等关键 ID 不重复。
+- **Parity 与布局**：新扫描页具备“用此报告预览采集”链路，新采集页提交/撤销确认完整，共享 picker 覆盖目录/文件/新建子目录/越界错误/清除按钮与 `sievePicker:` 持久化；审阅模块加载前后其它 6 个 `/app` 页面样式无回归；`/app` DOM 中 picker 等关键 ID 不重复；审阅页长列表滚动时 selection-bar sticky 偏移正确、卡片网格与 1024/1280 宽度布局正常。
 - **安全与 CSP**：`/app` 仍为 `script-src 'self'`、`style-src 'self'`，审阅模块无 inline `style=`/inline script；CSRF、401、409 revision、field_errors、allow-root、冻结 annotation 只读与操作审计测试通过。
 - **删除完整**：`/review`、`/review?token=` 与 `workbench.html/css/js` 返回 404/不换 cookie 且无引用；`/app#/review` 无 iframe；扫描/采集只有 `/app#/scan` 与 `/app#/collect` 单一入口；覆盖矩阵无 `legacy` 特例；`test_t12_api_contract.py` 不变；T12 工具导航先 token 后 hash 可稳定到达 `#/review`。
-- **测试与证据**：默认 `pytest` + `-m ml`、Node 单测、`node --check`、T13 smoke 与 T12 10 场景全部通过；新证据写入 `.omo/evidence/t12-live-app-*` / `.omo/evidence/t13-live-*`。
+- **测试与证据**：默认 `pytest` + `-m ml`、Node 单测、`node --check`、T13 smoke 与 T12 10 场景全部通过；`t13_live_browser.py` 断言 `/app#/review` 无 iframe 且不再使用 `frame_locator`；新证据写入 `.omo/evidence/t12-live-app-*` / `.omo/evidence/t13-live-*`；旧 `/review` 证据保留用于对照。
 
 **交付顺序与回退**：
 
