@@ -42,6 +42,8 @@ class CompareRequest:
     after: Path = opt(cli="after", help="after report.json。", path=True)
     before_labels: Path | None = opt(None, cli="--before-labels", help="before 标签 TSV。", path=True)
     after_labels: Path | None = opt(None, cli="--after-labels", help="after 标签 TSV。", path=True)
+    before_variants: Path | None = opt(None, cli="--before-variants", help="before variant-map.jsonl。", path=True)
+    after_variants: Path | None = opt(None, cli="--after-variants", help="after variant-map.jsonl。", path=True)
     out: Path = opt(Path("sieve-compare-out"), cli=("-o", "--out"), help="输出目录。", path=True, write=True)
 
 
@@ -127,7 +129,7 @@ def run_prompt_variants(
         )
     except PromptAnalysisError as exc:
         raise ServiceError(str(exc), code=exc.code if exc.code in ("output_not_empty", "missing_prompt_report", "invalid_prompt_report", "missing_base_file", "empty_base_file", "no_base_prompt") else "validation_error") from exc
-    files = [Path(result["manifest"]), Path(result["variants_tsv"]), Path(result["readme"]), Path(result["suggested_commands"])] + [Path(path) for path in result["files"]]
+    files = [Path(result["manifest"]), Path(result.get("variant_map", result["manifest"]).replace("variants.jsonl", "variant-map.jsonl")), Path(result["variants_tsv"]), Path(result["readme"]), Path(result["suggested_commands"])] + [Path(path) for path in result["files"]]
     registered = _register_tree(
         artifacts if register_artifacts else None,
         files,
@@ -149,9 +151,11 @@ def run_compare(
     after = ensure_within(request.after, allow_roots, label="after 报告")
     before_labels = ensure_within(request.before_labels, allow_roots, label="before 标签") if request.before_labels else None
     after_labels = ensure_within(request.after_labels, allow_roots, label="after 标签") if request.after_labels else None
+    before_variants = ensure_within(request.before_variants, allow_roots, label="before variant-map") if request.before_variants else None
+    after_variants = ensure_within(request.after_variants, allow_roots, label="after variant-map") if request.after_variants else None
     out = ensure_within(request.out, allow_roots, label="输出目录")
     try:
-        result = compare_reports(before, after, before_labels=before_labels, after_labels=after_labels)
+        result = compare_reports(before, after, before_labels=before_labels, after_labels=after_labels, before_variants=before_variants, after_variants=after_variants)
         paths = write_compare_outputs(result, out)
     except PromptAnalysisError as exc:
         raise ServiceError(str(exc), code=exc.code if exc.code in ("empty_report", "missing_report", "invalid_report", "invalid_manifest", "missing_labels") else "validation_error") from exc

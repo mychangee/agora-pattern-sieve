@@ -1,5 +1,5 @@
 import { api, formatError } from "../api.js";
-import { el, textValue, boolValue } from "../dom.js";
+import { el, textValue, boolValue, numberValue } from "../dom.js";
 import { openPicker } from "../picker.js";
 import { jobTracker, renderJobBox } from "../jobs.js";
 import { setDirty } from "../router.js";
@@ -19,6 +19,10 @@ export default {
           <label class="check" data-cli-option="--only-failed"><input id="scan-only-failed" type="checkbox"> 仅输出 reject/review</label>
           <label class="check" data-cli-option="--quiet"><input id="scan-quiet" type="checkbox"> quiet</label>
           <label class="check"><input id="scan-overwrite" type="checkbox"> 覆盖已有输出目录（仅重写 report 文件）</label>
+          <label class="check" data-cli-option="--no-cache"><input id="scan-no-cache" type="checkbox"> 禁用缓存</label>
+          <label class="check" data-cli-option="--refresh"><input id="scan-refresh" type="checkbox"> 刷新缓存</label>
+          <label class="field" data-cli-option="--cache-dir"><span>缓存目录（可选）</span><div class="row"><input id="scan-cache-dir" class="grow" placeholder="~/.cache/pattern-sieve/scan-cache"><button type="button" data-pick="scan-cache-dir" data-mode="dir">浏览</button></div></label>
+          <label class="field" data-cli-option="--cache-max-mb"><span>缓存上限 MB</span><input id="scan-cache-max-mb" type="number" value="512" min="0"></label>
           <span data-cli-option="--print-config"><button type="button" id="scan-preview-config">配置预览 / 校验（只读）</button></span>
           <button type="button" class="primary" id="scan-start">开始扫描</button>
           <button type="button" id="scan-cancel" class="danger">取消当前任务</button>
@@ -101,6 +105,11 @@ export default {
       if (payload.only_failed) payload.only_failed = true;
       if (payload.quiet) payload.quiet = true;
       if (boolValue("scan-overwrite")) payload.overwrite_out = true;
+      if (textValue("scan-cache-dir")) payload.cache_dir = textValue("scan-cache-dir");
+      if (boolValue("scan-no-cache")) payload.no_cache = true;
+      if (boolValue("scan-refresh")) payload.refresh = true;
+      const cacheMb = numberValue("scan-cache-max-mb");
+      if (cacheMb != null) payload.cache_max_mb = cacheMb;
       submitScan(payload);
     });
     root.querySelector("#scan-cancel").addEventListener("click", async () => {

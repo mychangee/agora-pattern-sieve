@@ -49,6 +49,8 @@ export default {
         <div class="row">
           <label class="field" data-cli-option="source"><span>标签 TSV</span><div class="row"><input id="il-source" class="grow"><button type="button" data-pick="il-source" data-mode="file" data-ext="tsv">浏览</button></div></label>
           <label class="field" data-cli-option="--revision"><span>revision（可选）</span><input id="il-revision"></label>
+          <label class="field" data-cli-option="--variant-map"><span>variant-map.jsonl（可选）</span><input id="il-variant-map"></label>
+          <label class="field" data-cli-option="--variant-id"><span>variant-id（可选）</span><input id="il-variant-id"></label>
           <button type="button" id="il-run">导入</button>
         </div>
         <div id="il-result"></div>
@@ -62,6 +64,8 @@ export default {
         <div class="row">
           <label class="check" data-cli-option="--latest"><input id="imp-latest" type="checkbox"> latest</label>
           <label class="check" data-cli-option="--move"><input id="imp-move" type="checkbox"> move</label>
+          <label class="field" data-cli-option="--variant-map"><span>variant-map.jsonl（可选）</span><input id="imp-variant-map"></label>
+          <label class="field" data-cli-option="--variant-id"><span>variant-id（可选）</span><input id="imp-variant-id"></label>
           <label class="check" data-cli-option="--yes"><input id="imp-yes" type="checkbox"> yes 执行（否则 dry-run）</label>
           <button type="button" id="imp-run">导入</button>
         </div>
@@ -150,8 +154,18 @@ export default {
       return api("/api/eval", { method: "POST", body: JSON.stringify(payload) });
     }));
     root.querySelector("#exp-run").addEventListener("click", () => run("exp", () => api("/api/triage/export-labels", { method: "POST", body: JSON.stringify({ out: textValue("exp-out") || null, bom: boolValue("exp-bom") }) })));
-    root.querySelector("#il-run").addEventListener("click", () => run("il", () => api("/api/triage/import-labels", { method: "POST", body: JSON.stringify({ source: textValue("il-source"), revision: textValue("il-revision") || null }) })));
-    root.querySelector("#imp-run").addEventListener("click", () => run("imp", () => api("/api/triage/import", { method: "POST", body: JSON.stringify({ report: textValue("imp-report") || null, source_buckets: textValue("imp-buckets") || null, latest: boolValue("imp-latest"), move: boolValue("imp-move"), yes: boolValue("imp-yes") }) })));
+    root.querySelector("#il-run").addEventListener("click", () => run("il", () => {
+      const payload = { source: textValue("il-source"), revision: textValue("il-revision") || null };
+      if (textValue("il-variant-map")) payload.variant_map = textValue("il-variant-map");
+      if (textValue("il-variant-id")) payload.variant_id = textValue("il-variant-id");
+      return api("/api/triage/import-labels", { method: "POST", body: JSON.stringify(payload) });
+    }));
+    root.querySelector("#imp-run").addEventListener("click", () => {
+      const payload = { report: textValue("imp-report") || null, source_buckets: textValue("imp-buckets") || null, latest: boolValue("imp-latest"), move: boolValue("imp-move"), yes: boolValue("imp-yes") };
+      if (textValue("imp-variant-map")) payload.variant_map = textValue("imp-variant-map");
+      if (textValue("imp-variant-id")) payload.variant_id = textValue("imp-variant-id");
+      return run("imp", () => api("/api/triage/import", { method: "POST", body: JSON.stringify(payload) }));
+    });
     root.querySelector("#mv-run").addEventListener("click", () => run("mv", () => api("/api/triage/move", { method: "POST", body: JSON.stringify({ to: textValue("mv-to"), filenames: textValue("mv-files").split(",").map((item) => item.trim()).filter(Boolean), with_label: boolValue("mv-with-label"), yes: boolValue("mv-yes"), revision: textValue("mv-revision") || null }) })));
     root.querySelector("#mig-run").addEventListener("click", () => run("mig", () => api("/api/triage/migrate-annotation", { method: "POST", body: JSON.stringify({ yes: boolValue("mig-yes") }) })));
     root.querySelector("#ev-run").addEventListener("click", () => run("ev", () => api("/api/triage/export-validation", { method: "POST", body: JSON.stringify({ name: textValue("ev-name"), labels: textValue("ev-labels") || null, splits: textValue("ev-splits") || null, require_binary: boolValue("ev-binary"), copy_images: boolValue("ev-copy"), yes: boolValue("ev-yes") }) })));

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -252,6 +253,7 @@ def generate_variants(
     files_to_write: dict[str, str] = {}
     for base_index, base in enumerate(bases, start=1):
         base_id = f"{base_index:02d}"
+        base_hash = hashlib.sha256(f"{base['positive']}\n{base['negative']}".encode("utf-8")).hexdigest()[:10]
         positive_segments = split_segments(base["positive"])
         negative_segments = split_segments(base["negative"]) if base["negative"] else []
         for transform_index, transform in enumerate(TRANSFORM_ORDER, start=1):
@@ -266,6 +268,7 @@ def generate_variants(
                 reason = "empty_positive"
             pair = (tuple(new_positive), tuple(new_negative))
             entry_id = f"{base_id}/{transform_index:02d}_{transform}"
+            variant_id = f"v1-{base_hash}-{transform}"
             if reason is None and pair in seen_pairs:
                 reason = f"duplicate_of:{seen_pairs[pair]}"
             output_file = ""
@@ -274,10 +277,16 @@ def generate_variants(
                 output_rel = f"prompts/{base_id}/{transform_index:02d}_{transform}.txt"
                 output_file = output_rel
                 files_to_write[output_rel] = ", ".join(new_positive) + " || " + ", ".join(new_negative) + "\n"
+            prompt_text = ", ".join(new_positive) + " || " + ", ".join(new_negative)
+            prompt_hash = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()
             manifest.append(
                 {
+                    "schema_version": 1,
+                    "variant_id": variant_id,
                     "base_id": base_id,
                     "variant": transform,
+                    "prompt_hash": prompt_hash,
+                    "prompt_file_sha256": hashlib.sha256(files_to_write[output_rel].encode("utf-8")).hexdigest() if output_file else "",
                     "status": "written" if reason is None else "skipped",
                     "reason": reason or "",
                     "source_report": str(Path(report_path).resolve()),
@@ -295,6 +304,28 @@ def generate_variants(
             atomic_write_text(target / relative, content)
         manifest_text = "\n".join(json.dumps(item, ensure_ascii=False, separators=(",", ":")) for item in manifest) + "\n"
         atomic_write_text(target / "variants.jsonl", manifest_text)
+        variant_map = []
+        for item in manifest:
+            if item["status"] != "written":
+                continue
+            variant_map.append(
+                {
+                    "schema_version": 1,
+                    "variant_id": item["variant_id"],
+                    "prompt_file": item["output_file"],
+                    "prompt_file_sha256": item["prompt_file_sha256"],
+                    "prompt_hash": item["prompt_hash"],
+                    "positive": item["positive"],
+                    "negative": item["negative"],
+                    "filename": "",
+                    "sha256": "",
+                    "source": "",
+                }
+            )
+        atomic_write_text(
+            target / "variant-map.jsonl",
+            "\n".join(json.dumps(item, ensure_ascii=False, separators=(",", ":")) for item in variant_map) + ("\n" if variant_map else ""),
+        )
         tsv_lines = ["base_id\tvariant\tstatus\treason\tpositive\tnegative\tedits_json\toutput_file"]
         for item in manifest:
             tsv_lines.append(
@@ -338,6 +369,7 @@ def generate_variants(
         "skipped": len(skipped),
         "files": [str(out / item["output_file"]) for item in written],
         "manifest": str(out / "variants.jsonl"),
+        "variant_map": str(out / "variant-map.jsonl"),
         "variants_tsv": str(out / "variants.tsv"),
         "readme": str(out / "README.md"),
         "suggested_commands": str(out / "suggested-commands.txt"),

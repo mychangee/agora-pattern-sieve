@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import mimetypes
 import os
 import secrets
 import threading
@@ -172,6 +173,15 @@ def _list_items(
     elif f.startswith("flag:"):
         code = f.split(":", 1)[1]
         items = [item for item in items if code in item["flags"]]
+    elif f.startswith("source:"):
+        source = f.split(":", 1)[1]
+        items = [item for item in items if item["source"] == source]
+    elif f.startswith("split:"):
+        split = f.split(":", 1)[1]
+        items = [item for item in items if item["split"] == split]
+    elif f.startswith("sieve_verdict:"):
+        verdict = f.split(":", 1)[1]
+        items = [item for item in items if item["sieve_verdict"] == verdict]
     elif f == "conflicts":
         items = [item for item in items if item["conflicts"]]
     reverse = sort.startswith("-")
@@ -659,6 +669,62 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                     return
                 self._send(200, body, extra={"ETag": etag})
                 return
+            if path == "/api/facets":
+                table = self.server.store.load_labels()
+                index = self._report_index_cached()
+                flags: set[str] = set()
+                verdicts: set[str] = set()
+                for row in table.rows:
+                    if row.get("sieve_verdict"):
+                        verdicts.add(row["sieve_verdict"])
+                    for code in index.get(row["filename"], {}).get("flags", []):
+                        if isinstance(code, dict) and code.get("code"):
+                            flags.add(str(code["code"]))
+                for info in index.values():
+                    for flag in info.get("flags", []):
+                        if isinstance(flag, dict) and flag.get("code"):
+                            flags.add(str(flag["code"]))
+                splits = sorted({row.get("split", "") for row in table.rows if row.get("split")})
+                sources = sorted({row.get("source", "") for row in table.rows if row.get("source")})
+                bucket_set: set[str] = set()
+                for row in table.rows:
+                    image_path = self.server.store.find_image(row["filename"], row.get("location", ""))
+                    bucket_set.add(self.server.store.bucket_of(image_path) if image_path else "missing")
+                buckets = sorted(bucket_set)
+                conflicts = sorted({str(c.get("type", "")) for c in self.server.store.conflicts(show_ignored=True) if c.get("type")})
+                self._json(200, {"ok": True, "flags": sorted(flags), "verdicts": sorted(verdicts), "splits": splits, "sources": sources, "buckets": buckets, "conflicts": conflicts})
+                return
+            if path == "/api/duplicates":
+                clusters = []
+                seen: set[str] = set()
+                for report_dir in (self.server.store.root / "reports", self.server.store.root):
+                    if not report_dir.is_dir():
+                        continue
+                    for report_path in sorted(report_dir.glob("*.json")):
+                        try:
+                            payload = json.loads(report_path.read_text(encoding="utf-8"))
+                        except (OSError, json.JSONDecodeError):
+                            continue
+                        for cluster in payload.get("duplicate_clusters") or []:
+                            if isinstance(cluster, dict) and cluster.get("cluster_id") and cluster["cluster_id"] not in seen:
+                                seen.add(cluster["cluster_id"])
+                                clusters.append(cluster)
+                self._json(200, {"ok": True, "clusters": clusters})
+                return
+            if path.startswith("/api/image/"):
+                raw_name = urllib.parse.unquote(path[len("/api/image/") :])
+                if not raw_name or raw_name in (".", "..") or "/" in raw_name or "\\" in raw_name:
+                    raise TriageError("非法文件名", code="invalid_filename")
+                table = self.server.store.load_labels()
+                row = next((r for r in table.rows if r["filename"] == raw_name), None)
+                image_path = self.server.store.find_image(raw_name, row.get("location", "") if row else "")
+                if image_path is None or not image_path.is_file():
+                    raise NotFoundError(f"找不到图片：{raw_name}", code="missing_file")
+                if image_path.stat().st_size > MAX_THUMB_BYTES:
+                    raise TriageError("图片过大", code="payload_too_large", status=413)
+                ctype = mimetypes.guess_type(image_path.name)[0] or "application/octet-stream"
+                self._send(200, image_path.read_bytes(), ctype)
+                return
             if path.startswith("/api/thumb/"):
                 raw_name = urllib.parse.unquote(path[len("/api/thumb/") :])
                 if "/" in raw_name or "\\" in raw_name:
@@ -848,6 +914,10 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                             overwrite_out=bool(payload.get("overwrite_out")),
                             only_failed=bool(payload.get("only_failed")),
                             quiet=bool(payload.get("quiet")),
+                            cache_dir=payload.get("cache_dir") or None,
+                            no_cache=bool(payload.get("no_cache")),
+                            refresh=bool(payload.get("refresh")),
+                            cache_max_mb=int(payload.get("cache_max_mb") or 512),
                         )
                     except ValueError as exc:
                         raise TriageError(f"任务参数非法：{exc}", code="invalid_request") from exc

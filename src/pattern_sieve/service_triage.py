@@ -37,6 +37,8 @@ class TriageImportRequest:
     source_buckets: Path | None = opt(None, cli="--source-buckets", help="旧桶目录。", path=True)
     latest: bool = opt(False, cli="--latest", help="仅导入最新旧桶。")
     move: bool = opt(False, cli="--move", help="移动源文件，默认复制。")
+    variant_map: Path | None = opt(None, cli="--variant-map", help="variant-map.jsonl 模板/映射。", path=True)
+    variant_id: str | None = opt(None, cli="--variant-id", help="强制本批 variant_id。")
     yes: bool = opt(False, cli="--yes", help="真正执行；默认 dry-run。", danger=True)
 
 
@@ -53,6 +55,8 @@ class TriageMoveRequest:
 class TriageImportLabelsRequest:
     source: Path = opt(cli="source", help="要导入的标签 TSV。", path=True)
     revision: str | None = opt(None, cli="--revision", help="If-Match 版本。")
+    variant_map: Path | None = opt(None, cli="--variant-map", help="variant-map.jsonl 模板/映射。", path=True)
+    variant_id: str | None = opt(None, cli="--variant-id", help="强制本批 variant_id。")
 
 
 @dataclass
@@ -81,6 +85,47 @@ class VerifyValidationRequest:
     version_dir: Path = opt(cli="version_dir", help="annotation/versions/<version> 目录。", path=True)
 
 
+
+def _write_import_variant_map(root_path: Path, variant_map: Path | None, variant_id: str | None, allow_roots: list[Path] | None) -> str:
+    from .variant_tracking import load_variant_map, merge_variant_map, template_by_variant_id, variant_map_path
+
+    store = TriageStore(root_path)
+    template_path = ensure_within(variant_map, allow_roots, label="variant-map") if variant_map else None
+    templates = load_variant_map(template_path)
+    by_id = template_by_variant_id(templates)
+    unique_ids = sorted(by_id)
+    rows = store.load_labels().rows
+    entries = []
+    for row in rows:
+        selected_id = variant_id
+        if not selected_id:
+            source = str(row.get("source", "") or "")
+            if source in by_id:
+                selected_id = source
+            elif len(unique_ids) == 1:
+                selected_id = unique_ids[0]
+        if not selected_id:
+            continue
+        tpl = by_id.get(selected_id, {})
+        entries.append(
+            {
+                "schema_version": 1,
+                "variant_id": selected_id,
+                "filename": row.get("filename", ""),
+                "sha256": row.get("sha256", ""),
+                "source": row.get("source", ""),
+                "prompt_file": tpl.get("prompt_file", ""),
+                "prompt_file_sha256": tpl.get("prompt_file_sha256", ""),
+                "prompt_hash": tpl.get("prompt_hash", ""),
+            }
+        )
+    if not entries:
+        return ""
+    path = variant_map_path(store.meta_dir)
+    merge_variant_map(path, entries)
+    return str(path)
+
+
 def triage_import(root: Path, request: TriageImportRequest, *, allow_roots: list[Path] | None) -> dict[str, Any]:
     if (request.report is None) == (request.source_buckets is None):
         raise ServiceError("必须且只能提供 report 或 source-buckets 之一", code="validation_error")
@@ -97,6 +142,10 @@ def triage_import(root: Path, request: TriageImportRequest, *, allow_roots: list
                 result = import_report_to_triage(report, root_path, mode="move" if request.move else "copy", dry_run=not request.yes)
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
+    if request.yes:
+        mapping_path = _write_import_variant_map(root_path, request.variant_map, request.variant_id, allow_roots)
+        if mapping_path:
+            result["variant_map"] = mapping_path
     return {"exit_code": 0, **result}
 
 
@@ -108,6 +157,9 @@ def triage_import_labels(root: Path, request: TriageImportLabelsRequest, *, allo
             result = TriageStore(root_path).import_labels(source, expected_revision=request.revision)
     except Exception as exc:  # noqa: BLE001
         raise _wrap(exc) from exc
+    mapping_path = _write_import_variant_map(root_path, request.variant_map, request.variant_id, allow_roots)
+    if mapping_path:
+        result["variant_map"] = mapping_path
     return {"exit_code": 0, **result}
 
 

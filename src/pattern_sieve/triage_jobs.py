@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import inspect
 import json
 import threading
 import time
@@ -16,6 +17,7 @@ from .errors import ServiceError
 from .models import ModelCancelled, ModelError
 from .pipeline import PipelineCancelled, run_pipeline
 from .report import write_report
+from .scan_cache import ScanCache
 from .scanner import file_sha256
 from .service_apply import ApplyCancelled, ApplyRequest, execute_apply
 from .service_models import ModelsFetchRequest, fetch_models_service, validate_mirror
@@ -180,6 +182,10 @@ class JobManager:
         overwrite_out: bool = False,
         only_failed: bool = False,
         quiet: bool = False,
+        cache_dir: Path | str | None = None,
+        no_cache: bool = False,
+        refresh: bool = False,
+        cache_max_mb: int = 512,
     ) -> dict[str, Any]:
         root_path = self._resolve_allowed(root, label="扫描目录")
         if not root_path.is_dir():
@@ -191,6 +197,9 @@ class JobManager:
             if not config_path.is_file():
                 raise TriageError(f"配置文件不存在：{config_path}", code="config_missing")
             config_sha = file_sha256(config_path)
+        cache_path: Path | None = None
+        if cache_dir:
+            cache_path = self._resolve_allowed(Path(cache_dir), label="缓存目录")
         with self._lock:
             if out is None:
                 job_id = uuid.uuid4().hex
@@ -206,6 +215,10 @@ class JobManager:
                 "config_sha": config_sha,
                 "only_failed": bool(only_failed),
                 "quiet": bool(quiet),
+                "cache_dir": str(cache_path) if cache_path else "",
+                "no_cache": bool(no_cache),
+                "refresh": bool(refresh),
+                "cache_max_mb": int(cache_max_mb),
             }
             idem_key = hashlib.sha256(json.dumps(idem_material, sort_keys=True).encode("utf-8")).hexdigest()
             existing = self._find_idempotent(idem_key)
@@ -233,6 +246,10 @@ class JobManager:
                     "config_sha": config_sha,
                     "only_failed": bool(only_failed),
                     "quiet": bool(quiet),
+                    "cache_dir": str(cache_path) if cache_path else "",
+                    "no_cache": bool(no_cache),
+                    "refresh": bool(refresh),
+                    "cache_max_mb": int(cache_max_mb),
                     "out_dir": str(out_path),
                     "report_path": "",
                     "counts": {},
@@ -520,6 +537,10 @@ class JobManager:
             out = Path(job["out"])
             config_path = Path(job["config"]) if job.get("config") else None
             only_failed = bool(job.get("only_failed"))
+            cache_dir_value = job.get("cache_dir") or ""
+            no_cache = bool(job.get("no_cache"))
+            refresh = bool(job.get("refresh"))
+            cache_max_mb = int(job.get("cache_max_mb") or 512)
         last_write = [0.0]
 
         def progress(done: int, total: int, label: str) -> None:
@@ -536,7 +557,26 @@ class JobManager:
                 raise TriageError(f"配置错误：{exc}", code="invalid_config", status=2) from exc
             if event.is_set():
                 raise PipelineCancelled("扫描已取消")
-            records = self.pipeline(root, cfg, progress=progress, should_cancel=event.is_set)
+            scan_cache = ScanCache(
+                cfg,
+                enabled=not no_cache,
+                refresh=refresh,
+                cache_dir=Path(cache_dir_value) if cache_dir_value else None,
+                max_bytes=max(0, cache_max_mb) * 1024 * 1024,
+            )
+            pipeline_kwargs: dict[str, Any] = {"progress": progress, "should_cancel": event.is_set}
+            try:
+                if "cache" in inspect.signature(self.pipeline).parameters:
+                    pipeline_kwargs["cache"] = scan_cache
+            except (TypeError, ValueError):
+                pass
+            try:
+                records = self.pipeline(root, cfg, **pipeline_kwargs)
+            finally:
+                try:
+                    scan_cache.cleanup()
+                except OSError:
+                    pass
             if event.is_set():
                 raise PipelineCancelled("扫描已取消")
             report_records = [record for record in records if record.verdict != "keep"] if only_failed else records
@@ -547,7 +587,7 @@ class JobManager:
             artifacts = []
             if self.artifacts is not None:
                 artifacts = self.artifacts.register_files(
-                    [paths["json"], paths["tsv"], paths["html"]],
+                    [paths["json"], paths["tsv"], paths["html"], paths.get("duplicates", paths["html"])],
                     kind="scan-report",
                     job_id=job_id,
                     command="scan",

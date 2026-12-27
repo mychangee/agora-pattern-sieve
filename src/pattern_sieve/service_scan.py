@@ -9,6 +9,7 @@ from .config import ConfigError, config_hash, load_config, load_config_text
 from .errors import ServiceError
 from .models import ModelCancelled, ModelError
 from .pipeline import PipelineCancelled, run_pipeline
+from .scan_cache import ScanCache
 from .report import summary_counts, write_report
 from .service_common import ensure_within, opt
 from .workspace import ArtifactRegistry, OperationLock
@@ -22,6 +23,10 @@ class ScanRequest:
     only_failed: bool = opt(False, cli="--only-failed", help="报告只包含 reject 与 review。")
     print_config: bool = opt(False, cli="--print-config", help="打印合并后的配置与哈希，不写报告。")
     quiet: bool = opt(False, cli="--quiet", help="不打印汇总表。")
+    cache_dir: Path | None = opt(None, cli="--cache-dir", help="扫描缓存目录。", path=True)
+    no_cache: bool = opt(False, cli="--no-cache", help="禁用扫描缓存读写。")
+    refresh: bool = opt(False, cli="--refresh", help="忽略旧缓存并写入新结果。")
+    cache_max_mb: int = opt(512, cli="--cache-max-mb", help="缓存目录上限（MB）。")
 
 
 def scan_config_preview(
@@ -88,12 +93,20 @@ def run_scan(
             protected = Path(protected).resolve()
             if out == protected or protected in out.parents:
                 raise ServiceError(f"输出目录不能位于冻结目录内部：{request.out}", code="path_not_allowed")
+    cache_dir = ensure_within(request.cache_dir, allow_roots, label="缓存目录") if (request.cache_dir and allow_roots is not None) else request.cache_dir
+    scan_cache = ScanCache(
+        cfg,
+        enabled=not request.no_cache,
+        refresh=request.refresh,
+        cache_dir=cache_dir,
+        max_bytes=max(0, int(request.cache_max_mb)) * 1024 * 1024,
+    )
     lock_ctx = OperationLock(root, mode="shared", blocking=False) if lock else None
     if lock_ctx:
         lock_ctx.__enter__()
     try:
         try:
-            records = run_pipeline(root, cfg, progress=progress, should_cancel=should_cancel)
+            records = run_pipeline(root, cfg, progress=progress, should_cancel=should_cancel, cache=scan_cache)
         except ModelCancelled:
             raise
         except ModelError as exc:
@@ -122,7 +135,7 @@ def run_scan(
         registered: list[dict[str, Any]] = []
         if register_artifacts and artifacts is not None:
             registered = artifacts.register_files(
-                [paths["json"], paths["tsv"], paths["html"]],
+                [paths["json"], paths["tsv"], paths["html"], paths["duplicates"]],
                 kind="scan-report",
                 job_id=job_id,
                 command="scan",
@@ -142,5 +155,9 @@ def run_scan(
             "artifacts": registered,
         }
     finally:
+        try:
+            scan_cache.cleanup()
+        except OSError:
+            pass
         if lock_ctx:
             lock_ctx.__exit__(None, None, None)

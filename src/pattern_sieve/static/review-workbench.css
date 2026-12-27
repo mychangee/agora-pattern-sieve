@@ -41,3 +41,10 @@
 .review-workbench .error { color:#a32a1f; font-size:12px; white-space:pre-wrap; }
 .review-workbench .field { display:flex; gap:4px; align-items:center; }
 .review-workbench .conflict-actions { margin-top:6px; }
+
+.review-workbench .pager-row { margin-top:10px; }
+.review-workbench .conflict-list { margin-top:8px; }
+.review-workbench .lightbox { width:min(90vw,1100px); max-height:92vh; border:1px solid var(--line); border-radius:10px; background:var(--card); padding:12px; }
+.review-workbench .lightbox::backdrop { background:rgba(0,0,0,.55); }
+.review-workbench .lightbox img { display:block; margin:8px auto; max-width:100%; max-height:72vh; object-fit:contain; }
+.review-workbench .lightbox-actions { justify-content:flex-end; }

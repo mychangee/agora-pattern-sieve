@@ -18,6 +18,7 @@ from .labels import LabelError, LabelTable, normalize_label, read_labels
 from .model import PromptFields
 from .pipeline import PipelineCancelled
 from .prompt_meta import normalize_prompt, parse_prompt, split_segments
+from .variant_tracking import auto_variant_map_for_labels, load_variant_map, resolve_variant
 
 SCHEMA_VERSION = 1
 PARSER_VERSION = "prompt_meta.v1"
@@ -1098,6 +1099,8 @@ def compare_reports(
     *,
     before_labels: Path | str | None = None,
     after_labels: Path | str | None = None,
+    before_variants: Path | str | None = None,
+    after_variants: Path | str | None = None,
 ) -> dict[str, Any]:
     before_data = load_report_images([before_report], require_nonempty=True)
     after_data = load_report_images([after_report], require_nonempty=True)
@@ -1170,11 +1173,43 @@ def compare_reports(
 
     labels_section: dict[str, Any] | None = None
     if before_labels or after_labels:
-        def side(report_data: dict[str, Any], label_path: Path | str | None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        def side(report_data: dict[str, Any], label_path: Path | str | None, variant_path: Path | str | None = None) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
             if not label_path:
-                return None, None
+                return None, None, None
             table, verified = load_labels_for_analysis(label_path)
             joined = join_report_labels(table.rows, report_data)
+            variant_map_file = Path(variant_path) if variant_path else auto_variant_map_for_labels(label_path)
+            variant_entries = load_variant_map(variant_map_file)
+            variant_rows: dict[str, dict[str, Any]] = {}
+            for record in joined["records"]:
+                if record.get("label") not in ("good", "bad"):
+                    continue
+                variant_id = resolve_variant(
+                    variant_entries,
+                    sha256=str(record.get("report_sha256") or record.get("label_sha256") or ""),
+                    filename=str(record.get("filename") or ""),
+                )
+                if not variant_id:
+                    continue
+                bucket = variant_rows.setdefault(variant_id, {"good": 0, "bad": 0, "n": 0})
+                if record["label"] == "good":
+                    bucket["good"] += 1
+                else:
+                    bucket["bad"] += 1
+                bucket["n"] += 1
+            variants_summary: dict[str, Any] = {}
+            for variant_id in sorted(variant_rows):
+                bucket = variant_rows[variant_id]
+                low, high = wilson_ci(bucket["good"], bucket["n"])
+                variants_summary[variant_id] = {
+                    **bucket,
+                    "good_rate": (bucket["good"] / bucket["n"]) if bucket["n"] else None,
+                    "wilson_low": low,
+                    "wilson_high": high,
+                }
+            variant_side = variants_summary if variants_summary else None
+            if variant_path and not variant_entries:
+                warnings.append(f"variant mapping 缺失或为空：{variant_path}")
             binary = [record for record in joined["records"] if record["label"] in ("good", "bad")]
             good = sum(1 for record in binary if record["label"] == "good")
             n = len(binary)
@@ -1191,10 +1226,11 @@ def compare_reports(
                 "wilson_high": high,
                 "sha_mismatch": len(joined["sha_mismatch"]),
                 "ambiguous": len(joined["ambiguous"]),
-            }, joined
+                "variants": variant_side,
+            }, joined, variant_side
 
-        before_label_metrics, _before_joined = side(before_data, before_labels)
-        after_label_metrics, _after_joined = side(after_data, after_labels)
+        before_label_metrics, _before_joined, before_variant_summary = side(before_data, before_labels, before_variants)
+        after_label_metrics, _after_joined, after_variant_summary = side(after_data, after_labels, after_variants)
         labels_section = {"before": before_label_metrics, "after": after_label_metrics, "delta": None, "ci_method": "newcombe"}
         if before_label_metrics and after_label_metrics:
             low, high, diff = newcombe_diff_ci(
@@ -1220,6 +1256,8 @@ def compare_reports(
             "after_report": str(Path(after_report).resolve()),
             "before_labels": str(Path(before_labels).resolve()) if before_labels else "",
             "after_labels": str(Path(after_labels).resolve()) if after_labels else "",
+            "before_variants": str(Path(before_variants).resolve()) if before_variants else "",
+            "after_variants": str(Path(after_variants).resolve()) if after_variants else "",
         },
         "reports": {
             "before": before_metrics,
@@ -1344,6 +1382,23 @@ def render_compare_tsv(result: dict[str, Any]) -> str:
                     "note": labels["ci_method"],
                 }
             )
+        for side_name in ("before", "after"):
+            side = labels.get(side_name) or {}
+            for variant_id, row in (side.get("variants") or {}).items():
+                writer.writerow(
+                    {
+                        "section": "variant",
+                        "metric": f"{side_name}:{variant_id}",
+                        "before_n": row["n"] if side_name == "before" else "",
+                        "before_value": _fmt_rate(row["good_rate"]) if side_name == "before" else "",
+                        "after_n": row["n"] if side_name == "after" else "",
+                        "after_value": _fmt_rate(row["good_rate"]) if side_name == "after" else "",
+                        "delta": "",
+                        "delta_ci_low": _fmt_rate(row["wilson_low"]),
+                        "delta_ci_high": _fmt_rate(row["wilson_high"]),
+                        "note": f"good {row['good']} bad {row['bad']}",
+                    }
+                )
     return output.getvalue()
 
 
@@ -1409,6 +1464,18 @@ def render_compare_md(result: dict[str, Any]) -> str:
             lines.append(
                 f"- 差值：{(d['good_rate'] or 0) * 100:+.1f}pp，95% Newcombe CI {_ci_text(d['wilson_low'], d['wilson_high'])}"
             )
+        for side_name in ("before", "after"):
+            variants = (labels.get(side_name) or {}).get("variants") or {}
+            if variants:
+                lines.append("")
+                lines.append(f"### Variant 分组（{side_name}）")
+                lines.append("")
+                lines.append("| variant | good | bad | n | good_rate | 95% Wilson |")
+                lines.append("| --- | ---: | ---: | ---: | ---: | --- |")
+                for variant_id, row in variants.items():
+                    lines.append(
+                        f"| {variant_id} | {row['good']} | {row['bad']} | {row['n']} | {_pct(row['good_rate'])} | {_ci_text(row['wilson_low'], row['wilson_high'])} |"
+                    )
     else:
         lines.append("- 未提供标签，仅比较报告指标。")
     lines += ["", "## 警告", ""]

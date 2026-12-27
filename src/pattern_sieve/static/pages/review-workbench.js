@@ -54,6 +54,12 @@ function panelTemplate() {
       </div>
       <div id="conflicts-list" class="list conflict-list" data-cli-option="resolution"></div>
     </section>
+    <dialog id="lightbox" class="lightbox">
+      <div class="row lightbox-actions"><button type="button" id="lightbox-close">关闭 Esc</button></div>
+      <img id="lightbox-image" alt="">
+      <div id="lightbox-caption" class="muted"></div>
+      <div class="row"><button type="button" id="lightbox-prev">上一张 ←</button><button type="button" id="lightbox-next">下一张 →</button></div>
+    </dialog>
     <div id="toast" class="toast" hidden></div>
   `;
 }
@@ -344,6 +350,21 @@ export function mountReviewWorkbench(root) {
     renderSelection();
   }
 
+  let lightboxIndex = -1;
+  function showLightbox(index) {
+    if (!items.length) return;
+    lightboxIndex = (index + items.length) % items.length;
+    const item = items[lightboxIndex];
+    const dialog = $("lightbox");
+    $("lightbox-image").src = `/api/image/${encodeURIComponent(item.filename)}`;
+    $("lightbox-caption").textContent = `${item.filename} · ${item.label || "unlabeled"} · ${item.sieve_verdict || ""}`;
+    if (!dialog.open) dialog.showModal();
+  }
+  function closeLightbox() {
+    const dialog = $("lightbox");
+    if (dialog.open) dialog.close();
+  }
+
   async function undoAction() {
     try {
       await api("/api/undo", { method: "POST", body: JSON.stringify({}) });
@@ -413,6 +434,13 @@ export function mountReviewWorkbench(root) {
       }
       return;
     }
+    const image = target.closest(".card img");
+    if (image) {
+      const imageCard = image.closest(".card");
+      const idx = items.findIndex((item) => item.filename === imageCard.dataset.filename);
+      showLightbox(idx >= 0 ? idx : 0);
+      return;
+    }
     const card = target.closest(".card");
     if (!card || !root.contains(card)) return;
     const filename = card.dataset.filename;
@@ -452,6 +480,13 @@ export function mountReviewWorkbench(root) {
 
   async function onKeyDown(event) {
     if (disposed || !root.isConnected || root.hidden) return;
+    const lightbox = $("lightbox");
+    if (lightbox && lightbox.open) {
+      if (event.key === "Escape") { event.preventDefault(); closeLightbox(); return; }
+      if (event.key === "ArrowLeft") { event.preventDefault(); showLightbox(lightboxIndex - 1); return; }
+      if (event.key === "ArrowRight") { event.preventDefault(); showLightbox(lightboxIndex + 1); return; }
+      return;
+    }
     const target = event.target;
     if (target instanceof Element && target.closest("input, textarea, select, button, dialog, [contenteditable='true']")) return;
     const key = event.key.toLowerCase();
@@ -483,10 +518,49 @@ export function mountReviewWorkbench(root) {
   $("apply-note").onclick = bulkNote;
   $("conflicts-btn").onclick = loadConflicts;
   $("show-ignored").onchange = loadConflicts;
+  $("lightbox-close").onclick = closeLightbox;
+  $("lightbox-prev").onclick = () => showLightbox(lightboxIndex - 1);
+  $("lightbox-next").onclick = () => showLightbox(lightboxIndex + 1);
+  $("lightbox").addEventListener("click", (event) => { if (event.target === $("lightbox")) closeLightbox(); });
   root.addEventListener("click", onClick);
   root.addEventListener("change", onChange);
   document.addEventListener("keydown", onKeyDown);
 
+  api("/api/facets").then((data) => {
+    if (disposed) return;
+    const filter = $("filter");
+    const existing = new Set(Array.from(filter.options).map((option) => option.value));
+    for (const code of data.flags || []) {
+      const value = `flag:${code}`;
+      if (!existing.has(value)) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = `flag:${code}`;
+        filter.appendChild(option);
+        existing.add(value);
+      }
+    }
+    for (const source of data.sources || []) {
+      const value = `source:${source}`;
+      if (!existing.has(value)) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = `source:${source}`;
+        filter.appendChild(option);
+        existing.add(value);
+      }
+    }
+    for (const split of data.splits || []) {
+      const value = `split:${split}`;
+      if (!existing.has(value)) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = `split:${split}`;
+        filter.appendChild(option);
+        existing.add(value);
+      }
+    }
+  }).catch(() => {});
   loadItems().catch((err) => showSelectionError(err));
 
   return () => {

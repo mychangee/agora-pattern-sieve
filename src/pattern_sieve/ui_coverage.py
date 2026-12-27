@@ -9,6 +9,7 @@ from .service_apply import ApplyRequest
 from .service_models import ModelsFetchRequest, ModelsRequest
 from .service_prompt import CompareRequest, PromptReportRequest, PromptVariantsRequest
 from .service_eval import EvalRequest
+from .service_doctor import DoctorRequest
 from .service_scan import ScanRequest
 from .service_triage import (
     CollectRequest,
@@ -24,6 +25,7 @@ from .service_triage import (
 REQUEST_SPECS: dict[str, type] = {
     "scan": ScanRequest,
     "eval": EvalRequest,
+    "doctor": DoctorRequest,
     "apply": ApplyRequest,
     "models list": ModelsRequest,
     "models fetch": ModelsFetchRequest,
@@ -44,6 +46,7 @@ REQUEST_SPECS: dict[str, type] = {
 COMMAND_ENDPOINTS: dict[str, str] = {
     "scan": "/api/jobs/scan, /api/scan/config-preview, /api/config/preview",
     "eval": "/api/eval",
+    "doctor": "/api/doctor",
     "apply": "/api/apply/preview, /api/apply/commit",
     "models list": "/api/models/list",
     "models fetch": "/api/jobs/models-fetch",
@@ -64,6 +67,7 @@ COMMAND_ENDPOINTS: dict[str, str] = {
 COMMAND_PAGES: dict[str, str] = {
     "scan": "scan",
     "eval": "review",
+    "doctor": "config",
     "apply": "apply",
     "models list": "models",
     "models fetch": "models",

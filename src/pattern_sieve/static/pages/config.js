@@ -21,6 +21,17 @@ export default {
         <div id="cfg-error" class="error"></div>
         <div id="cfg-result"></div>
       </section>
+      <section class="card" data-cli-command="doctor">
+        <h3>环境诊断</h3>
+        <div class="row">
+          <label class="field" data-cli-option="--root"><span>检查根目录（CLI，可选）</span><input id="doctor-root" placeholder="默认当前目录"></label>
+          <label class="field" data-cli-option="--config"><span>配置路径（CLI，可选）</span><input id="doctor-config"></label>
+          <label class="check" data-cli-option="--strict"><input id="doctor-strict" type="checkbox"> strict</label>
+          <button type="button" id="doctor-run">运行诊断</button>
+        </div>
+        <div id="doctor-error" class="error"></div>
+        <div id="doctor-result"></div>
+      </section>
       <section class="card">
         <h3>任务历史</h3>
         <div class="row"><button type="button" id="jobs-refresh">刷新</button></div>
@@ -78,6 +89,18 @@ export default {
         box.replaceChildren(rows.length ? table(["kind", "状态", "创建时间", "退出码", "错误", "产物/操作"], rows) : el("div", { class: "muted", text: "暂无任务" }));
       } catch (error) { errorBox.textContent = formatError(error); }
     }
+    root.querySelector("#doctor-run").addEventListener("click", async () => {
+      const errorBox = root.querySelector("#doctor-error");
+      const resultBox = root.querySelector("#doctor-result");
+      errorBox.textContent = "";
+      try {
+        const data = await api("/api/doctor");
+        resultBox.replaceChildren(
+          el("div", { class: "muted", text: `状态：${data.status}，退出码：${data.exit_code}` }),
+          table(["检查", "状态", "说明", "建议"], (data.checks || []).map((item) => [item.name, item.status, item.message, item.suggestion || ""])),
+        );
+      } catch (error) { errorBox.textContent = formatError(error); }
+    });
     root.querySelector("#jobs-refresh").addEventListener("click", loadJobs);
     loadAbout();
     loadJobs();

@@ -17,6 +17,7 @@ def run_pipeline(
     config: dict[str, dict[str, Any]],
     progress: Callable[[int, int, str], None] | None = None,
     should_cancel: Callable[[], bool] | None = None,
+    cache: Any = None,
 ) -> list[ImageRecord]:
     root = Path(root)
     if should_cancel and should_cancel():
@@ -46,6 +47,11 @@ def run_pipeline(
             if result is None:
                 result = DimensionResult(dimension=name)
             batch_results[name][record.path] = result
+            if cache is not None:
+                try:
+                    cache.store(name, config[name], record.path, record.path.stat(), record.sha256, result)
+                except OSError:
+                    pass
         buffer.clear()
 
     total = len(paths)
@@ -66,10 +72,34 @@ def run_pipeline(
             decode_ok=raw.decode_ok,
         )
         records.append(record)
-        image = load_image(record.path) if record.decode_ok else None
+        try:
+            path_stat = record.path.stat()
+        except OSError:
+            path_stat = None
+        single_pending: list[tuple[str, Any]] = []
         for name in sorted(single_dims):
-            record.results.append(single_dims[name].measure(record.path, image, record.meta, config[name]))
+            cached = cache.load(name, config[name], record.path, path_stat, record.sha256) if (cache is not None and path_stat is not None) else None
+            if cached is not None:
+                record.results.append(cached)
+            else:
+                single_pending.append((name, single_dims[name]))
+        batch_pending: dict[str, Any] = {}
         for name in sorted(batch_dims):
+            cached = cache.load(name, config[name], record.path, path_stat, record.sha256) if (cache is not None and path_stat is not None) else None
+            if cached is not None:
+                batch_results[name][record.path] = cached
+            else:
+                batch_pending[name] = batch_dims[name]
+        image = load_image(record.path) if record.decode_ok and (single_pending or batch_pending) else None
+        for name, dim in single_pending:
+            result = dim.measure(record.path, image, record.meta, config[name])
+            record.results.append(result)
+            if cache is not None and path_stat is not None:
+                try:
+                    cache.store(name, config[name], record.path, path_stat, record.sha256, result)
+                except OSError:
+                    pass
+        for name in sorted(batch_pending):
             buffers[name].append((record, image))
             size = int(config[name].get("batch_size", 4))
             if len(buffers[name]) >= max(1, size):

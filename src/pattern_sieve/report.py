@@ -18,6 +18,7 @@ from . import __version__
 from .config import config_hash
 from .model import ImageRecord
 from .models import manifest_hash
+from .dimensions.duplicates import build_duplicate_clusters
 
 SCHEMA_VERSION = 1
 SHEET_FULL_LIMIT = 2000
@@ -98,6 +99,7 @@ def build_report(records: list[ImageRecord], root: Path, config: dict[str, Any])
         "config_hash": config_hash(config),
         "model_manifest_hash": manifest_hash(),
         "config": config,
+        "duplicate_clusters": build_duplicate_clusters(ordered, config.get("duplicates")),
         "images": [record_to_dict(r) for r in ordered],
     }
 
@@ -177,7 +179,7 @@ def _thumbnail_data_uri(path: Path) -> str | None:
         return None
 
 
-def write_html(path: Path, records: list[ImageRecord]) -> None:
+def write_html(path: Path, records: list[ImageRecord], duplicate_clusters: list[dict[str, Any]] | None = None) -> None:
     order = {"reject": 0, "review": 1, "keep": 2}
     embed_all = len(records) <= SHEET_FULL_LIMIT
     ordered = sorted(
@@ -285,7 +287,19 @@ def write_report(
     tsv_path = output_dir / "report.tsv"
     html_path = output_dir / "review.html"
     report = build_report(records, root, config)
+    duplicates_path = output_dir / "duplicates.tsv"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     write_tsv(tsv_path, records)
-    write_html(html_path, records)
-    return {"json": report_path, "tsv": tsv_path, "html": html_path}
+    write_html(html_path, records, report.get("duplicate_clusters") or [])
+    with duplicates_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
+        writer.writerow(["cluster_id", "exact", "representative", "members", "edges_json"])
+        for cluster in report.get("duplicate_clusters") or []:
+            writer.writerow([
+                cluster["cluster_id"],
+                "1" if cluster.get("exact") else "0",
+                cluster.get("representative", ""),
+                ",".join(cluster.get("members") or []),
+                json.dumps(cluster.get("edges") or [], ensure_ascii=False, separators=(",", ":")),
+            ])
+    return {"json": report_path, "tsv": tsv_path, "html": html_path, "duplicates": duplicates_path}

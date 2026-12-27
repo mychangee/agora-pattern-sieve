@@ -56,6 +56,8 @@ export default {
           <label class="field" data-cli-option="after"><span>after report</span><div class="row"><input id="cmp-after" class="grow"><button type="button" data-pick="cmp-after" data-mode="file" data-ext="json">浏览</button></div></label>
           <label class="field" data-cli-option="--before-labels"><span>before labels（可选）</span><div class="row"><input id="cmp-before-labels" class="grow"><button type="button" data-pick="cmp-before-labels" data-mode="file" data-ext="tsv">浏览</button></div></label>
           <label class="field" data-cli-option="--after-labels"><span>after labels（可选）</span><div class="row"><input id="cmp-after-labels" class="grow"><button type="button" data-pick="cmp-after-labels" data-mode="file" data-ext="tsv">浏览</button></div></label>
+          <label class="field" data-cli-option="--before-variants"><span>before variant-map（可选）</span><div class="row"><input id="cmp-before-variants" class="grow"><button type="button" data-pick="cmp-before-variants" data-mode="file" data-ext="jsonl">浏览</button></div></label>
+          <label class="field" data-cli-option="--after-variants"><span>after variant-map（可选）</span><div class="row"><input id="cmp-after-variants" class="grow"><button type="button" data-pick="cmp-after-variants" data-mode="file" data-ext="jsonl">浏览</button></div></label>
           <label class="field" data-cli-option="-o"><span>输出目录</span><div class="row"><input id="cmp-out" class="grow" value="sieve-compare-out"><button type="button" data-pick="cmp-out" data-mode="dir" data-new="1">浏览</button></div></label>
         </div>
         <div class="row"><button type="button" class="primary" id="cmp-run">运行对比</button></div>
@@ -108,6 +110,8 @@ export default {
       const payload = { before: textValue("cmp-before"), after: textValue("cmp-after"), out: textValue("cmp-out") };
       if (textValue("cmp-before-labels")) payload.before_labels = textValue("cmp-before-labels");
       if (textValue("cmp-after-labels")) payload.after_labels = textValue("cmp-after-labels");
+      if (textValue("cmp-before-variants")) payload.before_variants = textValue("cmp-before-variants");
+      if (textValue("cmp-after-variants")) payload.after_variants = textValue("cmp-after-variants");
       try {
         const data = await api("/api/prompt/compare", { method: "POST", body: JSON.stringify(payload) });
         const result = data.result;

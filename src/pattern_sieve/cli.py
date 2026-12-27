@@ -20,6 +20,7 @@ from .prompt_analysis import PromptAnalysisError
 from .service_apply import ApplyRequest, ApplyUndoRequest, apply_report, apply_undo
 from .service_common import ServiceError as _ServiceError  # noqa: F401
 from .service_eval import EvalRequest, run_eval
+from .service_doctor import DoctorRequest, run_doctor
 from .service_models import (
     ModelsFetchRequest,
     ModelsRequest,
@@ -101,6 +102,10 @@ def scan_command(
     only_failed: bool = typer.Option(False, "--only-failed", help="报告只包含 reject 与 review。"),
     print_config: bool = typer.Option(False, "--print-config", help="打印合并后的配置与哈希，不写报告。"),
     quiet: bool = typer.Option(False, "--quiet", help="不打印汇总表。"),
+    cache_dir: Optional[Path] = typer.Option(None, "--cache-dir", help="扫描缓存目录。"),
+    no_cache: bool = typer.Option(False, "--no-cache", help="禁用扫描缓存读写。"),
+    refresh: bool = typer.Option(False, "--refresh", help="忽略旧缓存并写入新结果。"),
+    cache_max_mb: int = typer.Option(512, "--cache-max-mb", help="缓存目录上限（MB）。"),
 ) -> None:
     request = ScanRequest(
         root=Path(root),
@@ -109,6 +114,10 @@ def scan_command(
         only_failed=only_failed,
         print_config=print_config,
         quiet=quiet,
+        cache_dir=Path(cache_dir) if cache_dir else None,
+        no_cache=no_cache,
+        refresh=refresh,
+        cache_max_mb=cache_max_mb,
     )
     console = Console()
 
@@ -239,6 +248,26 @@ def apply_command(
         typer.echo(f"没有需要搬运的文件（跳过 {result.get('skipped', 0)} 张）。")
         return
     typer.echo(f"已搬运 {result.get('moved', 0)} 张到 {result.get('batch_dir')}，mapping：{result['mapping']}")
+
+
+@app.command("doctor")
+def doctor_command(
+    root: Path = typer.Option(Path("."), "--root", help="检查的根目录。"),
+    config: Optional[Path] = typer.Option(None, "--config", help="可选 TOML 配置。"),
+    strict: bool = typer.Option(False, "--strict", help="warn 也返回非零退出码。"),
+) -> None:
+    try:
+        result = run_doctor(DoctorRequest(root=Path(root), config=Path(config) if config else None, strict=strict))
+    except ServiceError as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(exc.exit_code)
+    for check in result["checks"]:
+        line = f"[{check['status']}] {check['name']}: {check['message']}"
+        if check.get("suggestion"):
+            line += f"；建议：{check['suggestion']}"
+        typer.echo(line)
+    if result["exit_code"]:
+        raise typer.Exit(result["exit_code"])
 
 
 @app.command("eval")
@@ -502,6 +531,8 @@ def compare_command(
     after: Path = typer.Argument(..., help="after report.json。"),
     before_labels: Optional[Path] = typer.Option(None, "--before-labels", help="before 标签 TSV。"),
     after_labels: Optional[Path] = typer.Option(None, "--after-labels", help="after 标签 TSV。"),
+    before_variants: Optional[Path] = typer.Option(None, "--before-variants", help="before variant-map.jsonl。"),
+    after_variants: Optional[Path] = typer.Option(None, "--after-variants", help="after variant-map.jsonl。"),
     out: Path = typer.Option(Path("sieve-compare-out"), "-o", "--out", help="输出目录。"),
 ) -> None:
     request = CompareRequest(
@@ -509,6 +540,8 @@ def compare_command(
         after=Path(after),
         before_labels=Path(before_labels) if before_labels else None,
         after_labels=Path(after_labels) if after_labels else None,
+        before_variants=Path(before_variants) if before_variants else None,
+        after_variants=Path(after_variants) if after_variants else None,
         out=Path(out),
     )
     try:
@@ -573,6 +606,8 @@ def triage_import_command(
     source_buckets: Optional[Path] = typer.Option(None, "--source-buckets", help="旧 待筛选_<timestamp> 桶目录"),
     latest: bool = typer.Option(False, "--latest", help="仅导入最新的旧桶"),
     move: bool = typer.Option(False, "--move", help="移动源文件；默认复制"),
+    variant_map: Optional[Path] = typer.Option(None, "--variant-map", help="variant-map.jsonl 模板/映射。"),
+    variant_id: Optional[str] = typer.Option(None, "--variant-id", help="强制本批 variant_id。"),
     yes: bool = typer.Option(False, "--yes", help="真正执行；默认 dry-run。"),
 ) -> None:
     if (report is None) == (source_buckets is None):
@@ -583,6 +618,8 @@ def triage_import_command(
         source_buckets=Path(source_buckets) if source_buckets else None,
         latest=latest,
         move=move,
+        variant_map=Path(variant_map) if variant_map else None,
+        variant_id=variant_id,
         yes=yes,
     )
     try:
@@ -677,9 +714,19 @@ def triage_import_labels_command(
     root: Path = typer.Argument(..., help="annotation 或普通 triage 工作区。"),
     source: Path = typer.Argument(..., help="要导入的 TSV 标签文件。"),
     revision: Optional[str] = typer.Option(None, "--revision", help="If-Match 版本"),
+    variant_map: Optional[Path] = typer.Option(None, "--variant-map", help="variant-map.jsonl 模板/映射。"),
+    variant_id: Optional[str] = typer.Option(None, "--variant-id", help="强制本批 variant_id。"),
 ) -> None:
     try:
-        result = triage_import_labels(Path(root), TriageImportLabelsRequest(source=Path(source), revision=revision))
+        result = triage_import_labels(
+            Path(root),
+            TriageImportLabelsRequest(
+                source=Path(source),
+                revision=revision,
+                variant_map=Path(variant_map) if variant_map else None,
+                variant_id=variant_id,
+            ),
+        )
     except (ServiceError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
         raise typer.Exit(getattr(exc, "exit_code", 2))
