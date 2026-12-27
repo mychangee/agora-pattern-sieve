@@ -18,7 +18,7 @@ export default {
       <div id="review-tools" hidden>
       <section class="card">
         <h2>审阅与标注</h2>
-        <p>日常标注、批量选择、冲突处理、快捷键与撤销在 <a href="/" target="_blank">旧审阅工作台</a>。下面是 CLI 等价工具表单，操作当前 served root。</p>
+        <p>日常标注、批量选择、冲突处理、快捷键与撤销在 <a href="/" target="_blank">审阅工作台</a>。下面是 CLI 等价工具表单，操作当前 served root。</p>
         <div class="muted">当前 served root：<span id="t12-root">加载中…</span></div>
       </section>
       <section class="card" data-cli-command="triage export-labels">

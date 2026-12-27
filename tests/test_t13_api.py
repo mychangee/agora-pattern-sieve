@@ -89,9 +89,10 @@ def test_app_shell_static_bootstrap_and_auth(tmp_path: Path):
         assert status == 200 and b"/static/workbench.js" in raw and b'name="csrf-token"' in raw
         status, root_raw, _ = req(server, "GET", "/review", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 200 and b"/static/workbench.js" in root_raw
-        status, legacy_raw, legacy_headers = req(server, "GET", "/legacy", auth=False, headers={"Cookie": "sieve_session=tok"})
-        assert status == 200 and b'<script nonce="' in legacy_raw
-        assert "nonce-" in legacy_headers["content-security-policy"]
+        status, _, _ = req(server, "GET", "/legacy", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 404
+        status, _, _ = req(server, "GET", "/static/legacy-workbench.html", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 404
         status, raw, headers = req(server, "GET", "/app", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 200
         assert b'name="csrf-token"' in raw and b'/static/app.js' in raw

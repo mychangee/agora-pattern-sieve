@@ -212,13 +212,13 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 
 ## 新工作台（T13，第一阶段）
 
-`sieve triage serve annotation` 现在会同时打印旧审阅工作台 URL 和新工作台 `/app?token=...` URL：
+`sieve triage serve annotation` 现在会打印审阅工作台 URL 和新工作台 `/app?token=...` URL：
 
 - `/app` 侧栏页面：扫描、审阅与标注、候选采集、归档搬运、模型管理、提示词分析、配置与关于。
 - 新 API 包括 `/api/about`、`/api/config/preview`、`/api/scan/config-preview`、`/api/models/list|verify`、`/api/jobs/models-fetch`、`/api/jobs/prompt-report`、`/api/apply/preview|commit`、`/api/prompt/variants|compare`、`/api/triage/*`、`/api/actions` 与白名单 `/api/artifacts/<id>/<name>`。
-- 旧 `/` 审阅工作台保留可用；新工作台静态页与旧页并存，T13 剩余增强见计划。
+- `/` 与 `/review` 使用静态审阅工作台（`/app#/review` 以 iframe 挂载），`/app` 为新工作台壳；T13 已完成。
 - 本阶段共有 160 默认测试 + 8 ml 测试；真实浏览器 smoke 工具在 `.omo/tools/t13_live_browser.py`，证据在 `.omo/evidence/t13-live-*`。
-- `/` 已切换为静态审阅工作台（`/review` 同内容，`/app#/review` 以 iframe 挂载）；`/legacy` 仅保留一版回退，下一发布周期删除；旧 `_html_page` 内联实现已删除。
+- 旧 `_html_page` 内联实现与 `/legacy` 回退已删除；静态页使用 `script-src 'self'` CSP。
 
 ## 标注与审阅工作台（T12）
 
@@ -255,7 +255,7 @@ sieve triage verify-validation annotation/versions/v2
 - `annotation/` 是唯一冻结目录：`annotation/images/` 已有图片不可移动、改名、删除或覆盖；只允许改 `annotation/labels.tsv`（写前备份、原子写入、If-Match 乐观并发）、写 `meta/` 内部状态、通过 append-only `sieve collect` 追加候选，或通过 `export-validation` 生成 `annotation/versions/<version>/` 只读快照。
 - 普通 `triage/` 工作区可自由移动三桶，移动/导入/冲突解决/整批 undo 写入 `actions.jsonl`；主指标仍以 `annotation/labels.tsv` 为准。
 - `sieve collect` 默认 dry-run；复制前按 SHA-256 去重、检查 `--max-bytes` / 磁盘空间、同名不同 sha 用 `<stem>-<sha8>.png`；新行写 `split=pool`、`source=pool-<batch>`；撤销批次只移动到 `annotation/meta/collect-undo/<batch>/`，不删除文件。
-- 工作台 API 需要一次性 bootstrap token / session cookie 或 Bearer；Host/Origin 精确匹配本地端口，Cookie POST 需要 `X-CSRF-Token`；响应带 CSP script nonce、nosniff、no-referrer；`serve --allow-root` 限制 API 可访问路径，默认包含被 serve 的目录与启动 cwd；缩略图按需缓存，不内嵌 base64。
+- 工作台 API 需要一次性 bootstrap token / session cookie 或 Bearer；Host/Origin 精确匹配本地端口，Cookie POST 需要 `X-CSRF-Token`；响应带 CSP `script-src 'self'`、nosniff、no-referrer；`serve --allow-root` 限制 API 可访问路径，默认包含被 serve 的目录与启动 cwd；缩略图按需缓存，不内嵌 base64。
 - 工作台里 `scan-root` / `scan-out` / `scan-config` / `report-path` 都支持点“浏览”在允许根目录内选目录或文件（`GET /api/fs/list`）；手输仍可用。`scan-out` 选已有非空目录时提交需要二次确认并带 `overwrite_out=true`，不会删除目录内其它文件。要选默认根之外的目录，启动 `serve` 时加 `--allow-root`。
 - 标注文件读取兼容 UTF-8 / UTF-8 BOM / GB18030 / CRLF；`reviwe` 自动归一化，忽略 `Zone.Identifier`。
 - 工作台支持批量选择、冲突解决/忽略、页面内触发 scan job（单 worker 队列、可取消、重启标 interrupted）；`--allow-root` 外路径、符号链接逃逸、冻结目录写路径均被拒绝。
@@ -296,5 +296,5 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fet
 
 - 实施计划与调研证据：`.omo/plans/pattern-sieve.md`、`.omo/evidence/`
 - 标注目录与说明：`annotation/README.md`、`annotation/labels.tsv`、`annotation/docs/`
-- 提示词闭环分析（T11，已实现，待受控生成批次验证）、工作台与候选采集（T12，含剩余增强与真实浏览器验收）、CLI 全功能 UI 覆盖（T13，已完成；`/legacy` 待下一周期清理）：见 `.omo/plans/pattern-sieve.md` 的 T11 / T12 / T13 章节；浏览器验收证据见 `.omo/evidence/t12-live-report.md`，T11 证据见 `.omo/evidence/t11-prompt-analysis.md`，复跑工具见 `.omo/tools/README.md`
+- 提示词闭环分析（T11，已实现，待受控生成批次验证）、工作台与候选采集（T12，含剩余增强与真实浏览器验收）、CLI 全功能 UI 覆盖（T13，已完成）：见 `.omo/plans/pattern-sieve.md` 的 T11 / T12 / T13 章节；浏览器验收证据见 `.omo/evidence/t12-live-report.md`，T11 证据见 `.omo/evidence/t11-prompt-analysis.md`，复跑工具见 `.omo/tools/README.md`
 - 二期模型清单与待补验证样本：`.omo/evidence/pending-inputs.md`

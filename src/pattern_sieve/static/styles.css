@@ -10,7 +10,7 @@ nav a.active, nav a:hover { background:#3f4a55; }
 .sidebar-foot { margin-top:auto; color:#aeb4ba !important; padding:0 8px; }
 .main { flex:1; min-width:0; display:flex; flex-direction:column; }
 .topbar { position:sticky; top:0; z-index:4; background:var(--card); border-bottom:1px solid var(--line); padding:10px 16px; display:flex; align-items:center; gap:12px; }
-.topbar .legacy-link { margin-left:auto; color:var(--accent); }
+.topbar .workbench-link { margin-left:auto; color:var(--accent); }
 .banner { padding:8px 16px; background:#fbe9e7; color:var(--danger); border-bottom:1px solid #e0b4ad; }
 .page { padding:14px 16px 40px; }
 h2 { font-size:16px; margin:4px 0 12px; }

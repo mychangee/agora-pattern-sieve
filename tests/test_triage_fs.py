@@ -275,5 +275,4 @@ def test_page_has_picker_fields_and_dialog():
     assert 'data-picker-clear="scan-out"' in html
     assert "PICKER_FIELDS" in script and "overwrite_out" in script
     assert '<script src="/static/workbench.js"' in html
-    legacy = (static / "legacy-workbench.html").read_text(encoding="utf-8")
-    assert '__NONCE__' in legacy and '__TOKEN__' in legacy
+    assert not (static / "legacy-workbench.html").exists()

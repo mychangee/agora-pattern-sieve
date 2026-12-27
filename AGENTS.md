@@ -84,14 +84,14 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fet
 - CLI 与新 `/app` UI 共用 `service_*`；错误经 `errors.py` 映射 HTTP/退出码；新路由在 `web/routes_*.py` 注册并声明 `dangerous/confirm_field/path_fields`。
 - `workspace.py` 提供共享/独占操作锁与持久化 ArtifactRegistry；新 API 产物下载只按 registry id/name，强制 attachment，缺失/变化 410；CLI 默认不写 registry。
 - `/app` 静态前端使用原生 ES modules，`script-src 'self'`；旧 `/` 审阅页保留且旧 API 保持兼容；所有新路径走 `--allow-root`。
-- 当前 T13 状态：已完成；`/`、`/review`、`/app#/review` 使用静态工作台，`/legacy` 仅一版回退待下一周期删除；旧 `_html_page` 已删除；legacy API 写路由有操作审计，CLI conflicts 有写锁。
+- 当前 T13 状态：已完成；`/`、`/review`、`/app#/review` 使用静态工作台；`/legacy` 与旧 `_html_page` 已删除；legacy API 写路由有操作审计，CLI conflicts 有写锁。
 
 ## T12 约定
 
 - `annotation/` 是唯一冻结目录：`annotation/images/` 已有图片只读，标签 `annotation/labels.tsv`（列含 `split`, `sha256`）可改但写前备份、原子写、If-Match 乐观并发；新候选只允许 append-only `sieve collect`。
 - 普通 `triage/` 工作区三桶 `keep/review/reject` 可移动，移动/整批 undo 写 `actions.jsonl`；不删除文件。
 - `sieve collect` 默认 dry-run；`--yes` 才复制；撤销只把副本移到 `annotation/meta/collect-undo/<batch>/` 并移除行。
-- `triage_server` 仅绑定 127.0.0.1；一次性 bootstrap token（303 换 cookie）、Bearer、精确 Host/Origin、Cookie POST CSRF、CSP script nonce、nosniff/no-referrer、`--allow-root` 路径白名单与符号链接逃逸检查必须保留；缩略图按需缓存，不内嵌 base64。
+- `triage_server` 仅绑定 127.0.0.1；一次性 bootstrap token（303 换 cookie）、Bearer、精确 Host/Origin、Cookie POST CSRF、CSP `script-src 'self'`、nosniff/no-referrer、`--allow-root` 路径白名单与符号链接逃逸检查必须保留；缩略图按需缓存，不内嵌 base64。
 - 写操作统一用 `TriageStore.lock()`（进程内 RLock + 跨进程 flock 覆盖完整 read-check-write）；`labels.tsv` 写前备份、默认保留最近 20 份、原子替换。统一 undo 栈覆盖 label/move/import/conflict_resolve，已撤销动作不重复撤销；collect 撤销仍按批次独立。
 - 冲突有稳定 ID；ignore 只绑定冲突自身事实，不随无关 labels 编辑失效；解决动作写 `conflict_resolve` 并支持 undo；压缩/归档行写 `meta/orphan-rows.tsv`、`meta/duplicate-rows-<batch>.tsv`，不删除。
 - `sieve triage export-validation` 生成 `annotation/versions/<version>/`（labels/README/manifest/index），`manifest.json` 是下游权威来源；`versions/*/images/` 进 `.gitignore`。

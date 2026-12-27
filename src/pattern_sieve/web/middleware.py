@@ -19,7 +19,6 @@ class WebResponse:
     body: bytes | None = None
     content_type: str = "application/json; charset=utf-8"
     headers: dict[str, str] = field(default_factory=dict)
-    csp_nonce: str | None = None
 
 
 @dataclass
@@ -143,7 +142,6 @@ def dispatch_route(ctx: WebContext) -> bool:
                 body,
                 response.content_type,
                 extra=response.headers,
-                csp_nonce=response.csp_nonce,
             )
         else:
             ctx.handler._send(
@@ -151,7 +149,6 @@ def dispatch_route(ctx: WebContext) -> bool:
                 response.body or b"",
                 response.content_type,
                 extra=response.headers,
-                csp_nonce=response.csp_nonce,
             )
         return True
     return False

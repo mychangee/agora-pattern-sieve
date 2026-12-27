@@ -194,12 +194,6 @@ def test_server_origin_csrf_bootstrap_csp_and_limits(tmp_path: Path):
         csp = headers["content-security-policy"]
         assert "script-src 'self'" in csp and "unsafe-inline" not in csp.split("script-src")[1]
         assert b"/static/workbench.js" in raw and "批量".encode("utf-8") in raw
-        status, raw, headers = _req(server, "GET", "/legacy", auth=False, headers={"Cookie": cookie})
-        assert status == 200
-        csp = headers["content-security-policy"]
-        assert "script-src 'self' 'nonce-" in csp and "'unsafe-inline'" not in csp.split("script-src")[1]
-        nonce = csp.split("'nonce-")[1].split("'")[0]
-        assert f'<script nonce="{nonce}">'.encode() in raw
     finally:
         server.shutdown()
         server.server_close()

@@ -556,7 +556,7 @@ def scenario_auth(ctx, scratch: Path, server: FixtureServer, state: ScenarioStat
 
     current = page.url.split("?")[0].rstrip("/")
     assert "token=" not in page.url
-    assert current in (server.base_url.rstrip("/"), server.base_url.rstrip("/") + "/review", server.base_url.rstrip("/") + "/legacy")
+    assert current in (server.base_url.rstrip("/"), server.base_url.rstrip("/") + "/review")
     expect(page.locator("h1")).to_contain_text("审阅工作台")
     expect(page.locator("#items .card").first).to_be_visible()
     cookies = state.context.cookies()
@@ -1203,7 +1203,7 @@ def main() -> int:
     parser.add_argument("--keep-fixtures", action="store_true")
     parser.add_argument("--update-report", action="store_true", help="update Markdown report from results")
     parser.add_argument("--rebuild-fixtures", action="store_true")
-    parser.add_argument("--route", choices=("root", "legacy", "review"), default="root", help="workbench route to verify")
+    parser.add_argument("--route", choices=("root", "review"), default="root", help="workbench route to verify")
     args = parser.parse_args()
 
     browsers_path = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")
@@ -1238,7 +1238,7 @@ def main() -> int:
         return 2
 
     global OUTPUT_PREFIX
-    OUTPUT_PREFIX = "t12-live-legacy-" if args.route == "legacy" else "t12-live-static-"
+    OUTPUT_PREFIX = "t12-live-static-"
     results: list[dict] = []
     meta = {
         "workbench_route": args.route,

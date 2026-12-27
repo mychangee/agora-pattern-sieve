@@ -47,9 +47,8 @@ BOOTSTRAP_TTL_SECONDS = 600
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 
-def _csp_header(nonce: str | None = None) -> str:
-    script = f"script-src 'self' 'nonce-{nonce}'" if nonce else "script-src 'self'"
-    return f"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; {script}"
+def _csp_header() -> str:
+    return "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
 
 
 def _parse_report_file(path: Path) -> dict[str, dict[str, Any]]:
@@ -424,8 +423,6 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
         body: bytes,
         content_type: str = "application/json; charset=utf-8",
         extra: dict[str, str] | None = None,
-        *,
-        csp_nonce: str | None = None,
     ) -> None:
         self.send_response(status)
         if status != 304:
@@ -435,7 +432,7 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
             self.send_header(key, value)
         extra_headers = extra or {}
         if "Content-Security-Policy" not in extra_headers:
-            self.send_header("Content-Security-Policy", _csp_header(csp_nonce))
+            self.send_header("Content-Security-Policy", _csp_header())
         for key, value in extra_headers.items():
             self.send_header(key, value)
         self.end_headers()
@@ -579,7 +576,7 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
             return
         path = parsed.path
         try:
-            if path in ("/", "/app", "/review", "/legacy") and self._bootstrap_valid(query):
+            if path in ("/", "/app", "/review") and self._bootstrap_valid(query):
                 self.server.bootstrap_used = True
                 self._send(
                     303,
