@@ -10,7 +10,7 @@
 
 **Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1.5 天；T13 CLI 全功能 UI 覆盖另计约 1 到 1.5 天，需 T10/T11/T12 完成后开始）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-27）：T1 到 T9、F1 到 F4、T10、T11（代码与基线分析，待用户受控生成批次验证）、T12（含剩余增强）、T13（含 R1-R4 与 `/legacy` 清理）均已完成；160 默认 + 8 ml 测试通过。T12 真实浏览器验收：共享 Playwright 1.66.1 + Chromium headless，10/10 场景在 `/` 与 `/review` 通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-static-report.md`；T11 基线证据见 `.omo/evidence/t11-prompt-analysis.md`；T13 静态审阅工作台已完成；T15 已完成：审阅模块原生并入 `/app#/review`，`/review`、旧 `workbench.html/css/js`、iframe 与 `/legacy`/旧 `_html_page` 已删除，`/app` 唯一入口、`/` 303 重定向到 `/app`；T12 10 场景与 T13 smoke 在 `/app` 原生路由通过，legacy API 写路由有操作审计，CLI conflicts 有写锁。T14 进展：T14A（eval、apply --undo）与 T14B（增量缓存、variant 归属）已实现；T14C 已实现重复簇 report/TSV/API、`/api/facets`、`/api/image`、审阅灯箱与动态 flag 下拉、`sieve doctor`/`GET /api/doctor`/配置页诊断。T14C 剩余：工作台簇视图与代表图人工移动流程、多选组合筛选 UI/状态恢复的完整交互。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-27）：T1 到 T9、F1 到 F4、T10、T11（代码与基线分析，待用户受控生成批次验证）、T12（含剩余增强）、T13（含 R1-R4 与 `/legacy` 清理）均已完成；160 默认 + 8 ml 测试通过。T12 真实浏览器验收：共享 Playwright 1.66.1 + Chromium headless，10/10 场景在 `/` 与 `/review` 通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-static-report.md`；T11 基线证据见 `.omo/evidence/t11-prompt-analysis.md`；T13 静态审阅工作台已完成；T15 已完成：审阅模块原生并入 `/app#/review`，`/review`、旧 `workbench.html/css/js`、iframe 与 `/legacy`/旧 `_html_page` 已删除，`/app` 唯一入口、`/` 303 重定向到 `/app`；T12 10 场景与 T13 smoke 在 `/app` 原生路由通过，legacy API 写路由有操作审计，CLI conflicts 有写锁。T14 进展：T14A（eval、apply --undo）与 T14B（增量缓存、variant 归属）已实现；T14C 已实现重复簇 report/TSV/API、`/api/facets`、`/api/image`、审阅灯箱与动态 flag 下拉、`sieve doctor`/`GET /api/doctor`/配置页诊断。T14C 剩余：工作台簇视图与代表图人工移动流程、多选组合筛选 UI/状态恢复的完整交互；另有 T14 优化与验证清单待收尾。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -1050,6 +1050,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - **T14C 体验补齐**
   - 工作台重复簇列表/筛选视图、代表图选择、其余成员人工移动到 `review`，冻结 annotation 保持只读。
   - 多选组合筛选 UI：同组 OR、组间 AND，并把状态写入 `#/review?...` hash query 与 sessionStorage。
+  - `/api/facets` 已返回 `verdicts`，审阅页筛选下拉也要追加 `sieve_verdict:<verdict>` 选项，不能只追加 flag/source/split。
 - **验证补齐**
   - 为 `eval`、`apply undo`、`/api/facets`、`/api/image`、`/api/doctor` 补端到端 HTTP 与浏览器场景。
   - 在真实 161 标签 + 两份基线 report 上运行 `sieve eval`，证据写入 `.omo/evidence/t14-eval/`。
