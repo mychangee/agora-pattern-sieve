@@ -10,7 +10,7 @@
 
 **Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1.5 天；T13 CLI 全功能 UI 覆盖另计约 1 到 1.5 天，需 T10/T11/T12 完成后开始）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-27）：T1 到 T9、F1 到 F4、T10、T11（代码与基线分析，待用户受控生成批次验证）、T12（含剩余增强）、T13（含 R1-R4 与 `/legacy` 清理）均已完成；172 默认 + 8 ml 测试通过。T12 真实浏览器验收：共享 Playwright 1.66.1 + Chromium headless，10/10 场景在 `/` 与 `/review` 通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-static-report.md`；T11 基线证据见 `.omo/evidence/t11-prompt-analysis.md`；T13 静态审阅工作台已完成；T15 已完成：审阅模块原生并入 `/app#/review`，`/review`、旧 `workbench.html/css/js`、iframe 与 `/legacy`/旧 `_html_page` 已删除，`/app` 唯一入口、`/` 303 重定向到 `/app`；T12 10 场景与 T13 smoke 在 `/app` 原生路由通过，legacy API 写路由有操作审计，CLI conflicts 有写锁。T14 全部完成：T14A（eval、apply --undo）、T14B（增量缓存、variant 归属）、T14C（重复簇 report/TSV/API 与工作台簇视图、代表图/移 review、facets 多选筛选与 hash query/sessionStorage 状态、原图流式端点、灯箱、doctor/冷却缓存/配置页）与优化清单全部落地；真实 161 标签 `sieve eval` 证据写入 `.omo/evidence/t14-eval/`；T13 浏览器 smoke 扩展覆盖 eval、apply undo、lightbox、multi-filter、doctor 并通过；默认 172 测试 + 8 ml 测试通过。`Zone.Identifier` 视为多余附件，不作为阻塞项。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-27）：T1 到 T9、F1 到 F4、T10、T11（代码与基线分析，待用户受控生成批次验证）、T12（含剩余增强）、T13（含 R1-R4 与 `/legacy` 清理）均已完成；172 默认 + 8 ml 测试通过。T12 真实浏览器验收：共享 Playwright 1.66.1 + Chromium headless，10/10 场景在 `/` 与 `/review` 通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-static-report.md`；T11 基线证据见 `.omo/evidence/t11-prompt-analysis.md`；T13 静态审阅工作台已完成；T15 已完成：审阅模块原生并入 `/app#/review`，`/review`、旧 `workbench.html/css/js`、iframe 与 `/legacy`/旧 `_html_page` 已删除，`/app` 唯一入口、`/` 303 重定向到 `/app`；T12 10 场景与 T13 smoke 在 `/app` 原生路由通过，legacy API 写路由有操作审计，CLI conflicts 有写锁。T14 全部完成：T14A（eval、apply --undo）、T14B（增量缓存、variant 归属）、T14C（重复簇 report/TSV/API 与工作台簇视图、代表图/移 review、facets 多选筛选与 hash query/sessionStorage 状态、原图流式端点、灯箱、doctor/冷却缓存/配置页）与优化清单全部落地；真实 161 标签 `sieve eval` 证据写入 `.omo/evidence/t14-eval/`；T13 浏览器 smoke 扩展覆盖 eval、apply undo、lightbox、multi-filter、doctor 并通过；默认 172 测试 + 8 ml 测试通过。`Zone.Identifier` 视为多余附件，不作为阻塞项。T16（标注页与三桶分拣页拆分）已登记待实现。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -1067,6 +1067,31 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - **T14B（缓存与实验归属，约 2 到 2.5 天）**：增量扫描缓存 + variant 归属追踪；依赖 T11 variants manifest、T13 服务层；先定缓存序列化/版本与 variant 持久化方案。
 - **T14C（复核体验与诊断，约 2.5 到 3 天）**：重复簇工作流 + 大图预览/动态筛选 + `doctor`；**硬依赖 T15 完成并提交**，避免修改将被删除的旧 workbench；动态筛选先加 facets API/原图端点再接 UI。
 - 每阶段独立可停点，默认 `pytest` + `-m ml` 通过；不引入远程 SD、云鉴权、多用户、CDN、前端构建链；不删除原图或自动修改配置/标签。
+
+## T16：标注页与三桶分拣页拆分（T14 后续，已登记，待实现）
+
+**定位**：当前 `/app#/review` 同时承担标注、冲突、重复簇查看与三桶移动，容易把“标签修改”和“图片文件移动”绑定。拆成两个独立页面：标注页只改标签，分拣页只移动三桶文件；共享后端 API 和前端公共模块，保留旧 API 兼容。
+
+**页面与职责**：
+
+- `/app#/review`（标注页）：卡片浏览、筛选/搜索、备注、`G/B/U` 标签、冲突查看、灯箱、重复簇查看；默认只修改标签，不移动文件；冻结 annotation 正常可用；标题“审阅与标注”。
+- `/app#/sort`（分拣页）：展示 `keep / review / reject` 三桶、当前桶、单张/批量移动、当前动作、undo、移动结果；不提供标注输入；普通 triage 工作区可用，冻结 annotation 显示只读提示并禁用移动。
+- 抽取共享前端 `review-core.js` / common card/filter/lightbox/picker/helper，避免复制 `review-workbench.js`；两页复用 `/api/items`、`/api/action`（`label`、`move`）、`/api/undo`、`/api/conflicts`、`/api/duplicates`。
+- 保留 `label_and_move` API/高级选项作为兼容组合动作，但 UI 默认不隐式触发。
+
+**同步改动**：
+
+- `index.html` 侧栏拆分“标注”和“三桶分拣”；`router.js` 注册 `#/sort`；新增 `pages/sort.js`。
+- `ui_coverage.py` 将 `triage move`、`triage undo` 等映射到 `sort` 页，补充页面标记。
+- T12 `moves` 浏览器场景改到 `#/sort`；T13 smoke 从 7 页面扩展到 8 页面并覆盖新页；T14 重复簇的“非代表成员移到 review”动作统一放分拣页，标注页只保留簇查看。
+- 旧 `/api/action`、现有普通/冻结工作区、CLI `triage label` / `triage move` 行为继续兼容；标注数据与图片工作区路径独立（LabelWorkspace/ImageWorkspace）可在本拆分后继续做数据层解耦。
+
+**实施顺序与验收**：
+
+1. 抽共享前端模块，拆标注页并移除移动模式/按钮。
+2. 新增 `/app#/sort` 分拣页，复用现有三桶移动和 undo API。
+3. 更新覆盖矩阵、T12/T13 smoke、页面数量与截图证据；默认 `pytest` + `-m ml` 与浏览器 smoke 通过。
+4. 冻结 annotation 在标注页可标注、分拣页不可移动；普通 triage 工作区三桶互移与整批 undo 回归通过。
 
 ## T15：审阅工作台完全并入 `/app`（T13 收尾跟进，2026-12-27 已实现）
 
