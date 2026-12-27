@@ -1036,6 +1036,25 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - 输出分级 `ok / warn / error` 中文原因与建议命令；明确判级（缺可选 OCR/Playwright 为 warn，标签 sha/结构破坏为 error，模型缺失按运行必要性分级）；退出码：全部 ok 0，有 warn 0（`--strict` 非零），有 error 1；只读检查，不自动修复、不下载模型、不改配置或标注。
 - 测试：正常/缺配置/模型哈希错误/标签 sha 不一致/磁盘或权限异常/Playwright 缺失合成场景；不访问网络；`/api/doctor` 不阻塞 `/api/about`；补 `/api/doctor` 认证/Host/allow-root/路径越界/只读与错误映射测试，确认 `/api/about` 响应仍保持轻量。
 
+### T14 优化与收尾清单（审阅建议）
+
+- **正确性优先**
+  - `_write_import_variant_map` 只映射本次实际导入/新增的行（按 source/filename 精确匹配），避免再次导入时把旧批次错误归到新 `variant_id`。
+  - CLI `apply --undo` 默认传入冻结目录保护（至少禁止涉及 `annotation/images`），与 web 路由保持一致。
+  - `write_html(path, records, duplicate_clusters)` 要么真正渲染簇 badge/筛选，要么删除未使用参数并明确簇只在工作台展示。
+- **性能优化**
+  - 抽取 duplicates 共享聚类结果，避免 `finish_batch` 与 `report.build_report` 重复做两次 O(n²) 聚类。
+  - `ScanCache.cleanup()` 改为按写入计数/时间间隔触发或使用索引，避免每次扫描遍历整个缓存目录。
+  - `/api/doctor` 增加短时缓存或 `refresh` 参数；模型/annotation 哈希检查按需执行并复用结果，避免页面每次点击重复大文件哈希。
+  - `/api/image/<filename>` 增加严格大小上限与流式/缓存响应，避免一次性读入大图内存。
+- **T14C 体验补齐**
+  - 工作台重复簇列表/筛选视图、代表图选择、其余成员人工移动到 `review`，冻结 annotation 保持只读。
+  - 多选组合筛选 UI：同组 OR、组间 AND，并把状态写入 `#/review?...` hash query 与 sessionStorage。
+- **验证补齐**
+  - 为 `eval`、`apply undo`、`/api/facets`、`/api/image`、`/api/doctor` 补端到端 HTTP 与浏览器场景。
+  - 在真实 161 标签 + 两份基线 report 上运行 `sieve eval`，证据写入 `.omo/evidence/t14-eval/`。
+  - 隔离/规避环境进程删除 `Zone.Identifier` 对测试的干扰后，复跑默认与 `-m ml` 全量测试。
+
 ### 依赖与实施顺序
 
 - **T14A（评估与回滚，约 2 天）**：`eval` + `apply --undo`；依赖 T9/T10/T11/T12 现有标签/报告/搬运；先更新 CLI 兼容与 T13 coverage。
