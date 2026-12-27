@@ -963,7 +963,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - **已定案（按审阅建议锁定）**：
   - `apply --undo` 保留在 `sieve apply`，`report` 与 `--dest` 改为可选并做互斥校验；新 mapping 增加 `sha256` 列；旧 mapping 无 hash 默认拒绝，只有显式 `--allow-unverified` 才允许并警告；partial mapping 默认拒绝，需显式 `--allow-partial`。
   - 重复簇不新增 `duplicate` 桶，UI 只提供簇视图与把其余成员移到 `review`；不新增 `report.md`，簇写 `report.json`、`review.html` 与独立 `duplicates.tsv`，不改旧 `report.tsv` 表头。
-  - variant 归属采用 sidecar mapping 文件，不改 `labels.tsv` 列；`compare` 用显式 `--before-variants/--after-variants` 或 labels 同目录 `variant-map.jsonl` 读取。
+  - variant 归属采用 sidecar mapping 文件，不改 `labels.tsv` 列；`compare` 用显式 `--before-variants/--after-variants` 或 `labels.parent/meta/variant-map.jsonl` 读取（旧 labels 同目录文件仅作兼容 fallback）；annotation 冻结目录只写 `meta/`，不新增根目录文件。
   - 缓存采用逐维度 pre-finish 缓存 + 跨图 `finish_batch` 重跑；`--refresh` 忽略读取但写入新结果，`--no-cache` 不读不写，默认 `--cache-max-mb 512`，写入/启动时按 LRU 清理缓存目录文件。
   - 动态筛选状态以 `#/review?...` hash query 为主，复杂状态用 sessionStorage 兜底；原图端点固定 `GET /api/image/<filename>`；facets 固定 `GET /api/facets`。
   - doctor 固定独立 `GET /api/doctor`，不扩展 `/api/about`；`sieve doctor --root` 默认当前目录，`--config` 默认 `<root>/sieve.toml`（存在时）否则默认配置。
@@ -1012,8 +1012,8 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 ### 5. 提示词变体归属追踪
 
 - `prompt-variants` manifest 增加 `schema_version`、稳定 `variant_id`（由 prompt 内容 hash + transform 生成，不依赖会随 base 选择/顺序变化的 `base_id` 序号）与 prompt 文件 hash；保留旧 manifest 读取兼容。
-- **持久化方案（已定案）**：不改 `labels.tsv` 固定列，采用 sidecar `variant-map.jsonl`（字段至少 `variant_id/filename/sha256/source/prompt_file/prompt_file_sha256`，按 sha256 优先、filename 兜底）；`compare` 支持 `--before-variants/--after-variants` 显式路径，也支持 labels 同目录自动读取 `variant-map.jsonl`，缺失时退化为整体并警告。
-- **写入闭环**：`prompt-variants` 在输出目录生成 `variant-map.jsonl` 模板（含 `variant_id/prompt_file/prompt_file_sha256/prompt_hash/positive/negative`，图片字段留空）；`sieve triage import` / `import-labels` 新增 `--variant-map PATH` 与可选 `--variant-id ID`：按批次强制归属或按 report 图片 prompt 文本 hash 匹配模板，把命中行按 sha256/filename 合并写入 labels 同目录 `variant-map.jsonl`；不污染 `note` 与人工 `label`；处理重复 prompt 去重、skipped variant、同图多 variant、variant 缺失。
+- **持久化方案（已定案）**：不改 `labels.tsv` 固定列，采用 sidecar `variant-map.jsonl`（字段至少 `variant_id/filename/sha256/source/prompt_file/prompt_file_sha256`，按 sha256 优先、filename 兜底）；`compare` 支持 `--before-variants/--after-variants` 显式路径，也支持 `labels.parent/meta/variant-map.jsonl` 自动读取（旧 labels 同目录文件仅作兼容 fallback），缺失时退化为整体并警告。
+- **写入闭环**：`prompt-variants` 在输出目录生成 `variant-map.jsonl` 模板（含 `variant_id/prompt_file/prompt_file_sha256/prompt_hash/positive/negative`，图片字段留空）；`sieve triage import` / `import-labels` 新增 `--variant-map PATH` 与可选 `--variant-id ID`：按批次强制归属或按 report 图片 prompt 文本 hash 匹配模板，把命中行按 sha256/filename 合并写入 `labels.parent/meta/variant-map.jsonl`（冻结 annotation 也只在 `meta/` 内写，原子写并加锁，不污染 `note` 与人工 `label`）；处理重复 prompt 去重、skipped variant、同图多 variant、variant 缺失。
 - `sieve compare` 新增 `--before-variants` / `--after-variants` 或从统一 mapping 读取归属，按 variant 分组输出人工 good 率、样本量与 Wilson CI；无归属时退化为整体对比并警告；同步 `CompareRequest`、prompt UI、T13 coverage。
 - 测试：manifest 解析与稳定 ID、归属写入/读取、compare 按 variant 分组、缺失/重复归属处理、T11 现有测试回归。
 
