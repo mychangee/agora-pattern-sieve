@@ -780,6 +780,11 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - 每个静态 JS 文件纳入 Node `--check` 检查；关键组件使用 `data-testid`/`data-cli-option`，T13 浏览器 smoke 作为验收门槛。
 - **T12 旧页面渐进共存**：T13a 保留现有 `/` 的 T12 工作台内联页面与所有旧测试不变，新侧栏壳先挂在 `/app`；旧页面加入新壳链接。等 T13b 将 T12 组件逐个搬入静态模块并通过浏览器回归后，再把 `/` 切到新壳并保留 `/legacy` 兼容一版，最后删除旧内联实现；任何阶段都可回退。过渡期 CSP 按路由区分：静态页 `script-src 'self'`，旧内联页继续 `'self' 'nonce-...'`，不把 `unsafe-inline` 放宽到静态页。
 - 静态资源安全：`/static/*` 只读白名单目录、禁止目录列表/符号链接逃逸/`..`/隐藏文件，未认证不返回 `index.html`（带 csrf meta 的页面必须认证后输出，token 正确转义）；静态响应使用 `Cache-Control: no-cache` 或带版本查询串避免旧 JS 缓存。
+- **前端共享状态**：`app.js` 提供单例 `JobStore`（统一轮询/取消/恢复 localStorage job id，避免各页重复定时器）、`WorkspaceStore`（revision/state 统一刷新）、`UIState`（筛选/分页/选择写入 URL query/hash 或 sessionStorage，切换/刷新可恢复）；切换页面时有未保存表单或运行中任务需提示/保留；多标签页写操作触发 409 时显示“数据已变化，重新载入”并刷新 state，不只在 alert 后停在旧 revision。
+- **输出编码与 XSS**：动态数据（filename、note、prompt、config 错误、模型名、artifact 名）只用 `textContent` 或统一 `esc()`，禁止直接拼进 `innerHTML`；`esc()` 等 helper 单独成模块并有 Node 单测。合成测试使用含 `<img onerror=...>`、引号、`</script>`、换行的文件名/note/prompt，断言不执行、不破 DOM 结构；服务端 `field_errors` 精确标到字段。
+- **静态 JS 单测**：使用 Node 内置 test runner（无第三方依赖、无构建链）测试纯 JS 模块：HTML 转义、hash 路由解析/序列化、schema 默认值格式化、job 状态格式化、artifact URL 构造、路径拼接；`node --check` 覆盖全部静态 JS；浏览器 smoke 再覆盖真实交互。
+- **可访问性与布局**：侧栏/表单/dialog 加 role/label/aria-live（toast/progress）、进度条 `aria-valuenow`、Tab 顺序与焦点循环、Escape 关闭；浏览器 smoke 至少检查 1280 与 1024 宽度下关键按钮和字段可见可操作，不要求像素级视觉对齐。
+- **请求上限与资源保护**：所有新接口定义并测试上限：请求体（沿用/收紧 `MAX_BODY`）、`config_text`/base prompt 字节数、report 文件数量、filenames 数量、模型镜像响应大小、job/artifact 列表与历史条数、artifact name 长度；超限返回 413/400 并有中文错误；`/api/about` 的 schema/help 按进程只读缓存，避免轮询重复拼接。
 
 **服务层与单源参数 schema**：
 
@@ -794,11 +799,14 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 **任务、并发与 artifact 架构**：
 
-- 通用化 `triage_jobs.py`：job `kind` 为 `scan | models-fetch | prompt-report`；JSON 增加 `kind/params/artifacts/exit_code/progress_unit/label`（scan 用 images，fetch 用 bytes，UI 正确格式化进度），保留现有 scan 字段；单 worker FIFO、幂等、取消、重启 interrupted、最多 50 条。`apply commit` 与 `collect commit/undo` 保持同步事务端点（复用 plan_hash/revision 与 T12 API），不强行 job 化；`prompt-variants`/`compare` 数据量小同步执行。
+- 通用化 `triage_jobs.py`：job `schema_version`、`kind` 为 `scan | models-fetch | prompt-report | apply`（apply commit 可按阈值/默认 job 化，见下）；JSON 增加 `kind/params/artifacts/exit_code/progress_unit/label/partial`（scan 用 images，fetch 用 bytes，apply 用 files，UI 正确格式化进度），保留现有 scan 字段；单 worker FIFO、幂等、取消、重启 interrupted、最多 50 条。测试加载旧 T12 job JSON 仍兼容（缺字段补默认、状态不变）。
+- **同步/任务阈值**：`apply commit` 默认走 job（带 `plan_hash`/`yes`，支持进度/取消）；仅当实现阶段需要兼容同步快速路径时，计划项 <=50 且调用方显式要求才同步，否则 job。`collect commit/undo` 保持现有 T12 同步端点，但加请求超时/明确错误并限制单次数量（避免长时间阻塞），超过阈值提示拆分或后续 job 化。`prompt-variants`/`compare` 同步（数据量小），但设置输入报告/文件数上限并在超时前返回中文错误；所有同步路径有浏览器/HTTP 超时处理。
+- **操作审计**：同步写操作（apply/collect/models verify/fetch/prompt、T12 工具）追加精简 `meta/operations.jsonl`（ts、kind、params 摘要、exit_code、artifact ids，不含 token/敏感内容，最多保留最近 500 条），用于排障；CLI 默认不写新审计文件（server 上下文 `register_operations=True`），保持 CLI 行为不变。
 - **幂等 key**：由 `kind + 规范化后的完整请求参数 + 相关配置文件内容 sha256（如 config）+ 解析后的路径` 组成；同样参数 queued/running 返回原 job，但参数或 config 文件内容变化必须新建 job，不能误用旧任务。`params` 不存 token/敏感值。
 - **操作锁**：新增 workspace 操作锁（flock/fcntl 共享/独占，锁文件固定在 workspace `meta/.triage-op.lock`，不在冻结根外写隐藏文件）。scan 对扫描源持共享锁；apply、collect、triage 写操作、导入、迁移、验证集导出、artifact 写入对目标 workspace 持独占锁；CLI 直接调用 service 也必须获取同一把锁。锁获取顺序固定 `操作锁 -> TriageStore.lock`，避免死锁；短操作非阻塞，冲突返回 409 `workspace_busy`，长任务排队或明确拒绝并提示。job 开始前重新校验路径/文件存在；结束后释放锁。取消/失败留下部分产物时 job 结果/artifact 记录 `partial=true` 与 `artifacts[]`，不把成功摘要混入失败结果；UI 明确显示部分成功/可下载的部分产物。
 - **ArtifactRegistry 持久化与 CLI 副作用**：`meta/artifacts.json`（根按 served root meta；属性：id、path 绝对 resolved、kind、job_id/command、name、size、sha256、created_at、status、partial）只在 server/UI/service `register_artifacts=True` 时登记；CLI 默认 `register_artifacts=False`，不产生额外 registry 写，保持 CLI 行为与测试不变。登记同步命令产物（apply mapping.tsv、collect report subset、prompt-report JSON/TSV/MD、variants 的 manifest/README/TSV/commands/每个 prompt 文件、compare 三件套、export-validation manifest/labels/README/index）。下载接口 `GET /api/artifacts/<artifact_id>/<name>` 只按注册表查找并验证 `realpath` 仍在 allow-root、文件 sha/size 未变化；嵌套 name 只作为登记显示名，不接受调用方路径；产物缺失或变化返回 410 `artifact_missing`。保留策略按 job 保留最近 50 个任务的全部 artifacts，同时全局最多 500 条登记，超出只清理旧登记元数据、不删除文件；同一路径被覆盖后旧 artifact 因 sha 不符返回 410。下载响应强制 `Content-Disposition: attachment`（HTML 产物不得同源内联执行，必要时加 sandbox CSP），响应头 `nosniff`。同步命令结果返回 `artifacts` 列表而不是裸路径。
-- 统一错误 `{ok:false, code, message, details?}`；HTTP 状态与 CLI 退出码对应（参数 400/2，越权 403/2，冲突或缺少 confirm 409/2，不存在 404/2，过大 413/2；模型 verify 失败保留 CLI 非零码）；service 返回 `exit_code`。
+- **统一错误目录 `errors.py`**：每个错误定义 `code / http_status / exit_code / message`，service/route/CLI/job 只引用目录，不散落魔法状态码；`field_errors` 结构 `{field: [message,...]}` 供 UI 精确展示。统一错误响应 `{ok:false, code, message, details?, field_errors?}`；HTTP 状态与 CLI 退出码由目录映射（参数 400/2，越权 403/2，冲突或缺少 confirm 409/2，不存在 404/2，过大 413/2；模型 verify 失败保留 CLI 非零码）；service 返回 `exit_code`。
+- **路由元数据与自动安全测试**：`web/routes_*.py` 注册路由时声明 `auth / csrf / dangerous / path_fields / body_limit / confirm_field`。测试遍历所有路由自动验证：未认证 401、Host/Origin 错误 403、缺 CSRF 403、危险动作缺 confirm 409、所有声明路径字段越界/符号链接逃逸 403、超大 body 413；新增路由不愿声明元数据即测试失败。
 - 路由：
   - `GET /api/about`：版本、每命令选项 schema/help、`config_hash`、`model_manifest_hash`、`allowed_roots`、覆盖矩阵摘要。
   - `POST /api/config/preview`：allow-root 内 `config_path` 或 `config_text`，只解析 TOML 返回合并配置/hash/错误，不写文件；`POST /api/scan/config-preview` 对应 `--print-config`，只预览不启动 job。
