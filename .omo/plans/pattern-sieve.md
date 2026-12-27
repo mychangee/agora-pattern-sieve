@@ -1052,6 +1052,8 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
   - 工作台重复簇列表/筛选视图、代表图选择、其余成员人工移动到 `review`，冻结 annotation 保持只读。
   - 多选组合筛选 UI：同组 OR、组间 AND，并把状态写入 `#/review?...` hash query 与 sessionStorage。
   - `/api/facets` 已返回 `verdicts`，审阅页筛选下拉也要追加 `sieve_verdict:<verdict>` 选项，不能只追加 flag/source/split。
+  - 配置页 doctor 表单的 root/config/strict 字段要真正接入 `/api/doctor` query 参数（或明确标注为 CLI 专用）；不能只是有 `data-cli-option` 标记但点击时忽略。
+  - `prompt.js` compare 结果要展示 `labels.before/after.variants` 的 variant 分组 good 率表与样本量，和 compare.tsv/compare.md 保持一致。
 - **验证补齐**
   - 为 `eval`、`apply undo`、`/api/facets`、`/api/image`、`/api/doctor` 补端到端 HTTP 与浏览器场景。
   - 在真实 161 标签 + 两份基线 report 上运行 `sieve eval`，证据写入 `.omo/evidence/t14-eval/`。
