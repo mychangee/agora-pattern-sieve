@@ -877,7 +877,9 @@ def scenario_jobs(ctx, scratch: Path, server: FixtureServer, state: ScenarioStat
     page.locator("#scan-root").fill(str(scratch / "scan-small"))
     page.locator("#scan-out").fill(str(scratch / "occupied"))
     state.expect_http("409")
-    state.expect_dialog("输出目录已存在且非空", accept=True)
+    page.locator("#scan-start").click()
+    expect(page.locator("#scan-error")).to_contain_text("输出目录已有旧报告")
+    page.locator("#scan-overwrite").check()
     page.locator("#scan-start").click()
     expect(page.locator("#scan-job")).to_contain_text("done", timeout=20000)
     assert (scratch / "occupied" / "old.txt").read_text(encoding="utf-8") == "keep me\n"

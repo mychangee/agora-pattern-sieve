@@ -18,6 +18,7 @@ export default {
         <div class="row">
           <label class="check" data-cli-option="--only-failed"><input id="scan-only-failed" type="checkbox"> 仅输出 reject/review</label>
           <label class="check" data-cli-option="--quiet"><input id="scan-quiet" type="checkbox"> quiet</label>
+          <label class="check"><input id="scan-overwrite" type="checkbox"> 覆盖已有输出目录（仅重写 report 文件）</label>
           <span data-cli-option="--print-config"><button type="button" id="scan-preview-config">配置预览 / 校验（只读）</button></span>
           <button type="button" class="primary" id="scan-start">开始扫描</button>
           <button type="button" id="scan-cancel" class="danger">取消当前任务</button>
@@ -73,19 +74,15 @@ export default {
         box.replaceChildren(el("div", { class: "muted", text: `config_hash: ${data.config_hash}（只读预览，不保存）` }), el("pre", { text: JSON.stringify(data.config, null, 2) }));
       } catch (error) { errorBox.textContent = formatError(error); }
     });
-    async function submitScan(payload, retried = false) {
+    async function submitScan(payload) {
       errorBox.textContent = "";
       try {
         const data = await api("/api/jobs/scan", { method: "POST", body: JSON.stringify(payload) });
         renderJobBox(jobBox, data.job);
         listen(data.job.id);
       } catch (error) {
-        if (error.code === "out_not_empty" && !retried) {
-          if (confirm(`${error.message}\n确认覆盖该目录下的 report 文件？`)) {
-            payload.overwrite_out = true;
-            return submitScan(payload, true);
-          }
-          errorBox.textContent = "已取消覆盖：输出目录已有旧报告。请换一个空目录，或再次扫描并确认覆盖。";
+        if (error.code === "out_not_empty") {
+          errorBox.textContent = "输出目录已有旧报告。如需覆盖请勾选“覆盖已有输出目录”，或换一个空目录。";
           return;
         }
         errorBox.textContent = formatError(error);
@@ -103,6 +100,7 @@ export default {
       if (textValue("scan-config")) payload.config = textValue("scan-config");
       if (payload.only_failed) payload.only_failed = true;
       if (payload.quiet) payload.quiet = true;
+      if (boolValue("scan-overwrite")) payload.overwrite_out = true;
       submitScan(payload);
     });
     root.querySelector("#scan-cancel").addEventListener("click", async () => {

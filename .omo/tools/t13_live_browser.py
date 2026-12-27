@@ -136,6 +136,7 @@ def main() -> int:
             page.evaluate("() => sessionStorage.setItem('t13:form:scan', JSON.stringify({ 'scan-out': 'sieve-out' }))")
             page.reload(wait_until="domcontentloaded")
             expect(page.locator("#scan-out")).to_have_value("")
+            expect(page.locator("#scan-overwrite")).not_to_be_checked()
             page.locator("#scan-config-text").fill("[semantic]\nenabled = true\n")
             page.locator("#scan-preview-config").click()
             expect(page.locator("#scan-config-result")).to_contain_text("config_hash")
