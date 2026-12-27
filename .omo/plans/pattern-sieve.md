@@ -1070,28 +1070,61 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 ## T16：标注页与三桶分拣页拆分（T14 后续，已登记，待实现）
 
-**定位**：当前 `/app#/review` 同时承担标注、冲突、重复簇查看与三桶移动，容易把“标签修改”和“图片文件移动”绑定。拆成两个独立页面：标注页只改标签，分拣页只移动三桶文件；共享后端 API 和前端公共模块，保留旧 API 兼容。
+**定位**：把当前 `/app#/review` 中混在一起的“改标签”和“移动图片文件”拆成两个页面：`/app#/review` 只负责标注与查看，`/app#/sort` 只负责 `keep / review / reject` 三桶分拣。共享后端 API 与前端核心模块，保留旧 `/api/action`、`label_and_move`、CLI `triage label/move` 兼容，不引入前端框架或构建链。
 
-**页面与职责**：
+**现状耦合点（已核对代码）**：
+- `review-workbench.js` 同时包含：`#mode`（`label / label_and_move / move`）、批量标注按钮 `data-bulk`、三桶移动按钮 `data-bulk="keep|review|reject" data-move-bulk` 与卡片 `data-move`、`label_and_move` 分支、重复簇“其余成员移到 review”按钮、冲突解决、灯箱、多选筛选与 `G/B/U/Z` 快捷键。
+- `pages/review.js` 的 CLI 工具页签里同时有 `triage move` 与 `triage undo` 表单；`ui_coverage.py` 当前把 `triage move`、`triage undo` 都映射到 `review`。
+- T12 `moves` 场景依赖 `#mode`、`button[data-move]`、`[data-bulk="reject"]`；T12 `single` 在冻结 annotation 断言 `button[data-move]` 数量为 0；T13 smoke 直接点击 review 页重复簇移动按钮并断言冻结提示。
+- `review-workbench.js` 的筛选状态固定写 `sessionStorage["sieveReviewFilters"]` 和 `#/review?filters=...`；共享到分拣页后不能串状态。
 
-- `/app#/review`（标注页）：卡片浏览、筛选/搜索、备注、`G/B/U` 标签、冲突查看、灯箱、重复簇查看；默认只修改标签，不移动文件；冻结 annotation 正常可用；标题“审阅与标注”。
-- `/app#/sort`（分拣页）：展示 `keep / review / reject` 三桶、当前桶、单张/批量移动、当前动作、undo、移动结果；不提供标注输入；普通 triage 工作区可用，冻结 annotation 显示只读提示并禁用移动。
-- 抽取共享前端 `review-core.js` / common card/filter/lightbox/picker/helper，避免复制 `review-workbench.js`；两页复用 `/api/items`、`/api/action`（`label`、`move`）、`/api/undo`、`/api/conflicts`、`/api/duplicates`。
-- 保留 `label_and_move` API/高级选项作为兼容组合动作，但 UI 默认不隐式触发。
+**页面职责（精确）**：
 
-**同步改动**：
+- **`/app#/review` 标注页**（标题“审阅与标注”）
+  - 卡片、筛选/多选筛选/搜索/排序/分页、备注、批量备注、`G/B/U` 标注、`Z` 撤销最近动作、灯箱、冲突页签、重复簇查看（只读，不带移动按钮）、CLI 工具页签保留：`eval`、`triage export-labels`、`triage import-labels`、`triage import`、`triage migrate-annotation`、`triage export-validation`、`triage verify-validation`。
+  - 移除 `#mode` 模式选择、批量移动/卡片移动按钮、`label_and_move` / `move` 分支；快捷键和按钮只发 `action: "label"`（备注为 `action: "note"`）。
+  - 冻结 annotation 下标注正常可用；不再出现任何移动控件。
+- **`/app#/sort` 分拣页**（标题“三桶分拣”）
+  - 桶选择/筛选（全部、keep、review、reject，基于 `/api/items?filter=<bucket>` 的现有 `bucket == f or sieve_verdict == f` 语义），搜索/排序/分页、卡片网格与灯箱（复用核心），显示当前桶与结果。
+  - 单张移动：卡片 `→ keep / → review / → reject`；批量移动：勾选后 `→ keep / → review / → reject`，每次显示确认（含数量与目标桶）；不使用 `G/B/U` 快捷键做移动，避免误触。
+  - 撤销按钮调用现有 `/api/undo`（全局最近动作），按钮文案“撤销最近动作”，确认/提示显示最近动作类型；不新增按类型撤销 API。
+  - 冻结 annotation（`state.frozen`）显示只读横幅并禁用全部移动按钮，保留查看和桶筛选；后端 `/api/action` `move` 的 `read_only` 403 仍是最终防线。
+  - 重复簇分拣：分拣页显示重复簇列表/代表图选择/“其余成员移到 review”动作；标注页重复簇页签只读查看，并提供跳转链接 `#/sort?cluster=<cluster_id>`。
+  - CLI 工具页签（可选折叠）：仅 `triage move` 与 `triage undo` 表单，标记 `data-cli-command` / `data-cli-option` 放在 `pages/sort.js`。
 
-- `index.html` 侧栏拆分“标注”和“三桶分拣”；`router.js` 注册 `#/sort`；新增 `pages/sort.js`。
-- `ui_coverage.py` 将 `triage move`、`triage undo` 等映射到 `sort` 页，补充页面标记。
-- T12 `moves` 浏览器场景改到 `#/sort`；T13 smoke 从 7 页面扩展到 8 页面并覆盖新页；T14 重复簇的“非代表成员移到 review”动作统一放分拣页，标注页只保留簇查看。
-- 旧 `/api/action`、现有普通/冻结工作区、CLI `triage label` / `triage move` 行为继续兼容；标注数据与图片工作区路径独立（LabelWorkspace/ImageWorkspace）可在本拆分后继续做数据层解耦。
+**前端模块拆分**：
 
-**实施顺序与验收**：
+- 新增 `static/pages/review-core.js`：共享卡片/列表渲染、`API /api/items` 请求与分页、筛选与 facets 加载、多选筛选、选择状态（Shift 连选）、`renderSelection`、灯箱（Esc/左右键优先于业务快捷键）、`toast`、事件绑定与 `cleanup`。配置项由页面传入：`storageKey`、`hashPrefix`（`#/review?...` / `#/sort?...`）、`features`（label / move / conflicts / duplicates）。
+- `pages/review.js`：标注页壳、`review-core` 实例（label 模式）、冲突页签、重复簇只读视图、CLI 工具页签；保留 `data-cli-command="triage label"`、`triage conflicts` 与相关 `data-cli-option` 标记（可留在页面壳或 core 模板由页面决定，但覆盖测试必须能读到）。
+- `pages/sort.js`：分拣页壳、`review-core` 实例（move 模式）、桶筛选、撤销、重复簇分拣、`triage move` / `triage undo` CLI 表单。
+- `review-workbench.js` 删除或缩为兼容转发（无外部调用后删除）；`review-workbench.css` 改名为共享 `workbench.css` 或保留类名但两页共用，样式作用域继续限定在页面根节点，不污染其它 6 页。
+- 路由与侧栏：`index.html` 增加“三桶分拣”`href="#/sort"`；`router.js` 注册 `sort` 页面；两页根容器都加 `data-no-form-state`，避免 `t13:form:*` 与 dirty 确认干扰；筛选 hash 与 `sessionStorage` 使用页面级 key，互不覆盖。
+- `ui_coverage.py`：`COMMAND_PAGES["triage move"] = "sort"`、`"triage undo" = "sort"`；`MANUAL_ROWS` 对应行同步；`tests/test_t13_coverage.py` 的静态标记读取规则同步（`review` 读 `pages/review.js` + core；`sort` 读 `pages/sort.js` + core），并保证每页至少有一个 `data-cli-command` 入口与 `data-cli-option` 标记。
 
-1. 抽共享前端模块，拆标注页并移除移动模式/按钮。
-2. 新增 `/app#/sort` 分拣页，复用现有三桶移动和 undo API。
-3. 更新覆盖矩阵、T12/T13 smoke、页面数量与截图证据；默认 `pytest` + `-m ml` 与浏览器 smoke 通过。
-4. 冻结 annotation 在标注页可标注、分拣页不可移动；普通 triage 工作区三桶互移与整批 undo 回归通过。
+**数据与兼容语义**：
+- 只为 `/api/action` 发 `label` / `note`（标注页）或 `move`（分拣页）；`label_and_move` 仅保留在 API/CLI 兼容路径，不在 UI 出现。
+- 撤销跨页共享同一 undo 栈（`/api/undo` 全局最近动作）；分拣后撤销应同时恢复文件位置与相关 label（若由 `label_and_move` 兼容路径产生）；标注撤销只回退最近标注。
+- 现有 `TriageStore`、三桶 `BUCKETS`、冻结判定、`/api/items` 契约、`/api/fs/list`、`/api/conflicts*`、`/api/duplicates`、`/api/thumb`、`/api/image` 不变；标注数据与图片目录路径解耦归 T17，不在 T16 改数据模型。
+- 不改旧 CLI；`triage serve` 入口与 `--allow-root` 不变。
+
+**测试与证据更新清单**：
+- 新增/更新 Node 静态 JS 单测（core 筛选/搬运状态、无 JS 语法错误、`node --check`）。
+- `tests/test_t13_coverage.py`：`sort` 页面存在、`triage move/undo` 映射到 `sort`、标记归属正确、无 `legacy` 残留。
+- T12 `t12_live_browser.py`：`moves` 场景改到 `/app#/sort`，覆盖单张移动→undo→批量移动→undo，再回 `#/review` 做 `label` 验证；删除 `#mode` 依赖；`single` 冻结断言改为 `button[data-move]` 在 review 为 0 / 在 sort 为禁用或只读提示；新增 `sort` 场景路由。若需保留 `label_and_move` 回归，改为 API 级测试而非 UI 模式测试。
+- T13 `t13_live_browser.py`：页面加载从 7 页扩展到 8 页（新增 `sort` 截图 `t13-live-sort.png`）；覆盖标注页无移动按钮、分拣页移动/确认/undo、冻结 annotation 分拣页只读横幅与禁用按钮、重复簇从 review 跳转 `#/sort?cluster=...`、CLI 表单标记、`label` 与 `move` 互不串状态、零 pageerror/console error、零外网。
+- 更新 README / AGENTS / 计划执行状态与覆盖矩阵说明；保留旧截图作为对照。
+
+**非目标**：
+- 不改 `LabelWorkspace` / `ImageWorkspace` 路径解耦（T17）。
+- 不引入 React/Vue/构建链/CDN。
+- 不新增后端 API、不改变 `/api/action` 现有错误码与契约、不自动移动冻结 annotation。
+- 不重做 `/app#/collect`、`/app#/apply`、`/app#/scan` 页面。
+
+**实施顺序与停点**：
+1. 抽 `review-core.js`（仅结构移动，行为不变），现有 T12/T13 回归通过；提交可独立回滚。
+2. 拆 `review.js` 为纯标注/查看页，移除 `#mode` 与移动控件；`sort.js` 仅保留移动/桶筛选/undo；旧 `review-workbench.js` 删除或转发。
+3. 迁移覆盖矩阵与 `triage move/undo` CLI 表单位置，更新 T12/T13 smoke 与截图证据。
+4. 冻结 annotation、状态隔离、CLI 标记与回归测试全部通过后提交；每步默认 `pytest` + `-m ml`、Node 测试、T12/T13 smoke 全绿。
 
 ## T15：审阅工作台完全并入 `/app`（T13 收尾跟进，2026-12-27 已实现）
 
