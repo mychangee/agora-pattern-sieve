@@ -1029,7 +1029,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
      - `/app#/scan` 当前没有旧工作台 `#use-report`“用此报告预览采集”链路，`t12_live_browser.py` 的 jobs 场景依赖它；在扫描页补跨页动作，跳 `#/collect` 并预填 report 路径（hash query 或 sessionStorage 均可），保留旧任务完成后的提示与按钮语义。
      - T12 场景不能只替换路由：旧 jobs 场景依赖 `#job-status`、`#job-detail`、`#use-report`，新 scan 页使用 `renderJobBox` 的 `#scan-job` 结构且没有 use-report；旧 collect 场景依赖 `#collect-result .list-item`、`#undo-batch`，新 collect 页是 `col-*` 与 `<pre>` JSON。需要明确 canonical DOM/UX，更新场景或在新页面补稳定 id/动作，覆盖任务恢复、报告跳采集与撤销输入。
      - `/app#/collect` 字段为 `col-*`，提交/撤销前要求勾选 `col-yes`，旧场景依赖 `#report-path`、`#undo-batch` 与直接确认；统一 canonical 行为并更新场景，不削弱确认与撤销安全边界。
-     - `/app` picker 当前只有精简版，缺旧 workbench 的 `#picker-crumbs`、`#picker-truncated`、`#picker-hint` 与 `data-picker` 语义，T12 picker 场景使用 `#picker-crumbs` 并依赖旧 `data-picker` 属性；补齐共享 picker 能力，测试改走新 `data-pick`/共享 dialog，保留目录/文件/新建子目录/越界错误检查。旧 workbench picker 不再迁入审阅模块，避免维护两套。
+     - `/app` picker 当前只有精简版，缺旧 workbench 的 `#picker-crumbs`、`#picker-truncated`、`#picker-hint` 与 `data-picker` 语义，T12 picker 场景使用 `#picker-crumbs` 并依赖旧 `data-picker` 属性；还缺清除按钮 `data-picker-clear`，且 `picker.js` 只读 `sievePicker:<field>` 从不写入（旧 workbench 每次导航都会写），重开时不能记住目录。补齐共享 picker 能力（crumbs/truncated/hint/选择持久化/清除按钮），测试改走新 `data-pick`/共享 dialog，保留目录/文件/新建子目录/越界错误检查。旧 workbench picker 不再迁入审阅模块，避免维护两套。
    - 建立 T12 控件/快捷键/错误码与 `/app` 页面的对照清单，确认新扫描页覆盖旧扫描 tab 的启动/取消/任务恢复/用此报告，新采集页覆盖预览/确认复制/撤销批次，picker 覆盖目录/文件/新建子目录/越界错误。
 
 2. **原样拆出审阅模块并接入 `/app#/review`（旧 `/review` 暂留回退）**
