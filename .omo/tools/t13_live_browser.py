@@ -127,7 +127,7 @@ def main() -> int:
             page.goto(f"http://127.0.0.1:{port}/app#/review", wait_until="domcontentloaded")
             frame = page.frame_locator("#review-workbench-frame")
             expect(frame.locator("#items .card").first).to_be_visible(timeout=10000)
-            # static /review legacy workbench (iframe target)
+            # static /review workbench (iframe target)
             page.goto(f"http://127.0.0.1:{port}/review", wait_until="domcontentloaded")
             expect(page.locator("#items .card").first).to_be_visible(timeout=10000)
             path = EVIDENCE / "t13-live-workbench.png"
