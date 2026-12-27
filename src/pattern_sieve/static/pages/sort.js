@@ -28,7 +28,7 @@ export default {
         <button type="button" class="primary" data-sort-view="workbench">分拣工作台</button>
         <button type="button" data-sort-view="tools">CLI 工具</button>
       </div>
-      <div id="sort-frozen-banner" class="banner" hidden>冻结只读，不能移动文件。</div>
+      <div id="sort-frozen-banner" class="banner" hidden>当前工作区是冻结的 annotation 目录，只能查看，不能移动文件。三桶分拣请用普通 triage 工作区（sieve triage serve triage-xxx）。</div>
       <div id="sort-buckets" class="row" role="tablist">
         <button type="button" data-bucket="all">全部</button>
         <button type="button" data-bucket="keep">keep</button>
@@ -94,6 +94,8 @@ export default {
         frozenState = !!state.frozen;
         const banner = root.querySelector("#sort-frozen-banner");
         if (banner) banner.hidden = !frozenState;
+        const disabledTitle = frozenState ? "冻结 annotation 只读；请用普通 triage 工作区分拣" : "";
+        root.querySelectorAll("[data-move], [data-move-bulk]").forEach((b) => { if (b.disabled) b.title = disabledTitle; });
         if (frozenState && bucket !== "all") {
           bucket = "all";
         }
