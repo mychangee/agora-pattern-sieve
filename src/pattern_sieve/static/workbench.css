@@ -48,3 +48,12 @@
 .workbench .lightbox::backdrop { background:rgba(0,0,0,.55); }
 .workbench .lightbox img { display:block; margin:8px auto; max-width:100%; max-height:72vh; object-fit:contain; }
 .workbench .lightbox-actions { justify-content:flex-end; }
+
+.workbench .multi-filter { margin:8px 0; border:1px solid var(--line); border-radius:8px; padding:6px 10px; background:var(--card); }
+.workbench .multi-filter > summary { cursor:pointer; font-size:12px; color:var(--ink); }
+.workbench .multi-filter-groups { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+.workbench .multi-group-title { font-size:11px; color:var(--muted); margin-bottom:2px; }
+.workbench .multi-options { gap:6px; }
+.workbench .multi-option { display:inline-flex; align-items:center; gap:4px; padding:2px 6px; border:1px solid var(--line); border-radius:999px; background:#fff; font-size:12px; cursor:pointer; }
+.workbench .multi-option:has(input:checked) { border-color:var(--accent); background:#eef2f5; }
+.workbench .multi-option input { margin:0; }

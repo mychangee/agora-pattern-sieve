@@ -55,7 +55,11 @@ function panelTemplate(opts) {
         <button id="clear-selection" type="button">清空选择</button>
         <span id="bulk-actions" class="row">${opts.bulkActionsHtml || ""}</span>
       </div>
-      <div class="row"><label class="field"><span>多选筛选（同组 OR，组间 AND）</span><select id="multi-filter" multiple size="4"></select></label></div>
+      <details id="multi-filter" class="multi-filter">
+        <summary>多选筛选（同组 OR，组间 AND） <span id="multi-filter-count" class="muted">未选择</span></summary>
+        <div id="multi-filter-groups" class="multi-filter-groups"></div>
+        <div class="row"><button type="button" id="multi-filter-clear">清空筛选</button></div>
+      </details>
       <div id="selection-errors" class="error"></div>
       <div id="items" class="grid" data-cli-option="filenames"></div>
       <div id="pager" class="row pager-row"></div>
@@ -151,8 +155,60 @@ export function mountReviewCore(root, options = {}) {
   }
 
   function selectedMultiFilters() {
-    const node = $("multi-filter");
-    return node ? Array.from(node.selectedOptions).map((option) => option.value) : [];
+    const node = $("multi-filter-groups");
+    if (!node) return [];
+    return Array.from(node.querySelectorAll("input[data-multi-filter]:checked")).map((input) => input.dataset.multiFilter);
+  }
+
+  function updateMultiFilterCount() {
+    const node = $("multi-filter-count");
+    if (!node) return;
+    const count = selectedMultiFilters().length;
+    node.textContent = count ? `已选 ${count}` : "未选择";
+  }
+
+  function renderMultiFilters(data) {
+    const box = $("multi-filter-groups");
+    if (!box) return;
+    box.innerHTML = "";
+    const excluded = new Set(opts.facetsExclude || []);
+    const groups = [];
+    const flags = data.flags || [];
+    const verdicts = data.verdicts || [];
+    const sources = data.sources || [];
+    const splits = data.splits || [];
+    const buckets = excluded.has("bucket") ? [] : (data.buckets || []);
+    const conflicts = data.conflicts || [];
+    if (flags.length) groups.push(["Flag", flags.map((code) => [`flag:${code}`, code])]);
+    if (verdicts.length) groups.push(["机器 verdict", verdicts.map((verdict) => [`sieve_verdict:${verdict}`, verdict])]);
+    if (sources.length) groups.push(["Source", sources.map((source) => [`source:${source}`, source])]);
+    if (splits.length) groups.push(["Split", splits.map((split) => [`split:${split}`, split])]);
+    if (buckets.length) groups.push(["物理桶", buckets.map((bucket) => [`bucket:${bucket}`, bucket])]);
+    if (conflicts.length) groups.push(["冲突", conflicts.map((conflict) => [`conflict:${conflict}`, conflict])]);
+    for (const [title, entries] of groups) {
+      const group = document.createElement("div");
+      group.className = "multi-group";
+      const head = document.createElement("div");
+      head.className = "multi-group-title";
+      head.textContent = title;
+      const row = document.createElement("div");
+      row.className = "row multi-options";
+      for (const [value, label] of entries) {
+        const wrapper = document.createElement("label");
+        wrapper.className = "multi-option";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.dataset.multiFilter = value;
+        input.value = value;
+        const span = document.createElement("span");
+        span.textContent = label;
+        wrapper.append(input, span);
+        row.append(wrapper);
+      }
+      group.append(head, row);
+      box.append(group);
+    }
+    updateMultiFilterCount();
   }
 
   function buildItemParams(idsOnly) {
@@ -456,6 +512,11 @@ export function mountReviewCore(root, options = {}) {
   function onChange(event) {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || !root.contains(target)) return;
+    if (target.matches("input[data-multi-filter]")) {
+      updateMultiFilterCount();
+      selectedMulti();
+      return;
+    }
     const dup = target.closest("[data-dup-representative]");
     if (dup) duplicateRepresentatives.set(dup.dataset.dupRepresentative, dup.value);
   }
@@ -507,11 +568,15 @@ export function mountReviewCore(root, options = {}) {
 
   $("reload").onclick = () => loadItems().catch((err) => setSelectionError(err));
   $("filter").onchange = () => { page = 1; loadItems().catch((err) => setSelectionError(err)); };
-  $("multi-filter").onchange = selectedMulti;
   $("query").onkeydown = (event) => { if (event.key === "Enter") { page = 1; loadItems().catch((err) => setSelectionError(err)); } };
   $("undo").onclick = undoAction;
   if ($("select-filtered")) $("select-filtered").onclick = selectFiltered;
   $("clear-selection").onclick = () => { selected.clear(); renderSelection(); };
+  $("multi-filter-clear").onclick = () => {
+    root.querySelectorAll("input[data-multi-filter]").forEach((input) => { input.checked = false; });
+    updateMultiFilterCount();
+    selectedMulti();
+  };
   $("invert-page").onclick = () => {
     for (const item of items) {
       if (selected.get(item.filename) === item.sha256) selected.delete(item.filename);
@@ -532,28 +597,8 @@ export function mountReviewCore(root, options = {}) {
   api(paths.facets).then((data) => {
     if (disposed) return;
     const filter = $("filter");
-    const multi = $("multi-filter");
     const existing = new Set(Array.from(filter.options).map((option) => option.value));
-    const existingMulti = new Set(Array.from(multi.options).map((option) => option.value));
-    const excluded = new Set(opts.facetsExclude || []);
-    const multiValues = [];
-    for (const code of data.flags || []) multiValues.push([`flag:${code}`, `flag:${code}`]);
-    for (const verdict of data.verdicts || []) {
-      const label = opts.mode === "move" ? `机器 verdict: ${verdict}` : `sieve_verdict:${verdict}`;
-      multiValues.push([`sieve_verdict:${verdict}`, label]);
-    }
-    for (const source of data.sources || []) multiValues.push([`source:${source}`, `source:${source}`]);
-    for (const split of data.splits || []) multiValues.push([`split:${split}`, `split:${split}`]);
-    if (!excluded.has("bucket")) for (const bucket of data.buckets || []) multiValues.push([`bucket:${bucket}`, `bucket:${bucket}`]);
-    for (const conflict of data.conflicts || []) multiValues.push([`conflict:${conflict}`, `conflict:${conflict}`]);
-    for (const [value, label] of multiValues) {
-      if (existingMulti.has(value)) continue;
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = label;
-      multi.appendChild(option);
-      existingMulti.add(value);
-    }
+    renderMultiFilters(data);
     if (opts.mode === "label") {
       for (const code of data.flags || []) {
         const value = `flag:${code}`;
@@ -575,9 +620,13 @@ export function mountReviewCore(root, options = {}) {
     let desired = [];
     try { desired = JSON.parse(opts.initialParams.filters || sessionStorage.getItem(opts.storageKey) || "[]"); } catch (err) { desired = []; }
     if (Array.isArray(desired) && desired.length) {
-      for (const option of multi.options) option.selected = desired.includes(option.value);
-      page = 1;
-      loadItems().catch((err) => setSelectionError(err));
+      const wanted = new Set(desired);
+      root.querySelectorAll("input[data-multi-filter]").forEach((input) => { input.checked = wanted.has(input.dataset.multiFilter); });
+      updateMultiFilterCount();
+      if (selectedMultiFilters().length) {
+        page = 1;
+        loadItems().catch((err) => setSelectionError(err));
+      }
     }
   }).catch(() => {});
 

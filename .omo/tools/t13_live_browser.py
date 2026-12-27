@@ -145,7 +145,7 @@ def main() -> int:
             expect(page.locator("iframe")).to_have_count(0)
             expect(page.locator("#picker-dialog")).to_have_count(1)
             expect(page.locator("#multi-filter")).to_be_visible()
-            expect(page.locator("#multi-filter option")).not_to_have_count(0)
+            expect(page.locator("#multi-filter [data-multi-filter]")).not_to_have_count(0)
             page.locator("#items .card img").first.click()
             expect(page.locator("#lightbox")).to_be_visible()
             page.keyboard.press("Escape")
