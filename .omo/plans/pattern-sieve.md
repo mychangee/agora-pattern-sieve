@@ -1040,9 +1040,9 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
    - **DOM 查询作用域**：旧 JS 多处 `document.querySelectorAll(".card")`、`.tabs`、`.panel` 与全局 `getElementById` 会命中 `/app` 壳、侧栏或隐藏的 CLI 工具表单；全部改为 `root.querySelector...` / 模块根作用域查询，模块不读写模块外节点（CSRF meta 除外）。
    - **状态与兼容读取**：`workbench.js` 的全局 `REVISION`/全局函数改为模块状态或 DOM data 属性，`t12_live_browser.py` 的等待逻辑同步更新；localStorage 的 `sieveJob` 与 `sieveJob:scan` 做兼容读取与键名隔离，避免旧任务恢复丢失或串到新扫描页。
    - **共享前端边界**：优先复用 `/app` 的 `api.js`、错误与 401/409/field_errors 处理、`jobs.js` 轮询和 CSRF meta；旧 workbench 的 `REVISION`/本地状态保留兼容映射；不复制第二套 fetch/错误解析。
-   - **与 `/app` 壳事件协调**：`router.js` 当前对 `#page` 内任意 input/change 设 dirty，并在路由切换时保存/恢复 `t13:form:<route>`；审阅页有筛选、搜索、卡片备注等高频输入，直接复用会误弹“未提交修改”确认或覆盖模块状态。需要为 review 路由禁用/适配表单状态保存与脏切页确认（或让模块显式接管），并测试筛选/备注后切页行为。
+   - **与 `/app` 壳事件协调**：`router.js` 当前对 `#page` 内任意 input/change 设 dirty，并在路由切换时保存/恢复 `t13:form:<route>`；审阅页有筛选、搜索、卡片备注等高频输入，直接复用会误弹“未提交修改”确认或覆盖模块状态。需要为 review 路由的审阅部分禁用/适配表单状态保存与脏切页确认（或让模块显式接管），同时保留 review 路由下 CLI 工具表单的 T13 状态恢复能力，并测试筛选/备注后切页行为。
    - **401/409 双反馈检查**：`api.js` 401 会触发 `sieve:unauthorized` 横幅并 `jobTracker.stopAll()`，409 会触发全局 conflict 横幅；审阅模块原有 409 重载 dialog / 错误显示必须与全局事件协调，避免一次冲突出现两层弹窗或覆盖状态，明确只保留一套可见反馈。
-   - **顶层初始化清理**：`workbench.js` 末尾的全局 `document` click/change/keydown 监听、picker 初始化与 `loadItems()`/`pollJob()` 立即调用都要迁入 `mount/cleanup`；删除旧扫描/采集/picker 的 DOM 引用和函数（`#scan-root`、`#job-*`、`#use-report`、`#picker-*` 等），避免缺失节点触发 null 或监听泄漏；加载失败改为写模块内错误容器，不向 `document.body` 注入错误 `<pre>`。
+   - **顶层初始化清理**：`workbench.js` 的所有顶层 DOM 写入与绑定（包括 `$("filter").innerHTML`、全局 `document` click/change/keydown 监听、picker 初始化与 `loadItems()`/`pollJob()` 立即调用）都要迁入 `mount/cleanup`，不得在模块 import 时执行；删除旧扫描/采集/picker 的 DOM 引用和函数（`#scan-root`、`#job-*`、`#use-report`、`#picker-*` 等），避免缺失节点触发 null 或监听泄漏；加载失败改为写模块内错误容器，不向 `document.body` 注入错误 `<pre>`。
    - **DOM/行为契约清单**：迁移前从旧 `workbench.html` 与 JS 提取关键 ID/动作并做自动检查（Node/静态测试或 Playwright 断言），至少覆盖 `select-filtered`、`invert-page`、`clear-selection`、批量标注/三桶移动、冲突页、`undo`、labels 导出、`G/B/U/Z` 与方向键、picker、`use-report` 与 409 重载。
    - 旧工作台扫描/采集 tab 不进入模块；需要跳转时用 `/app` 路由 (`#/scan`、`#/collect`)，保留"用此报告预览采集"等跨页动作通过 URL/hash 或本地状态衔接。
 
@@ -1050,9 +1050,9 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
    - `/app#/review` 原生模块通过 10/10 T12 场景与 T13 smoke 后，再删除 `/review` 路由、`workbench_document`、`WORKBENCH_CSP`、`static/workbench.html|css|js`、iframe 与 `.workbench-frame`；`/` 继续 303 到 `/app`，未知 `/review` 与旧静态文件返回 404。
    - 保留并继续测试 T12 API 契约：`/api/state|items|action|undo|conflicts*|collect/*|fs/list|thumb/*|labels/export`；不改变状态格式、操作审计与安全边界；在 `test_t12_api_contract.py` 覆盖新模块实际调用的全部端点。
    - **呼叫方清点后再删代码**：删除旧 workbench JS 前逐一 grep 其调用/使用的 API 路径与 helper，确认新审阅模块、`/app#/scan|collect` 与 `jobs.js` 已覆盖；被用的 T12 API 不在 T15 顺手删除，仅删除无调用者的旧页面 helper/路由/静态文件。
-   - 清理 `ui_coverage.py` 的 `ui_page: "legacy"`、`legacy-label`、`legacy-conflicts` 命名，改为实际 `/app` 页面映射；移除 `test_t13_coverage.py` 的 `legacy` 特例并校验覆盖矩阵仍完整；`_record_legacy_operation` 可重命名但审计参数脱敏/保留上限不变。
+   - 清理 `ui_coverage.py` 的 `ui_page: "legacy"`、`legacy-label`、`legacy-conflicts` 命名，改为实际 `/app` 页面映射；移除 `test_t13_coverage.py` 的 `legacy` 特例并校验覆盖矩阵仍完整。注意现有 `pages/review.js` 没有 `triage label`/`triage conflicts` 的 `data-cli-command`/`data-cli-option` 标记，不能只把 `legacy` 改名为 `review`；要么在新审阅模块中提供可校验的控制标记/映射，要么让覆盖测试按新模块的实际 DOM/行为校验 `label`/`conflicts` 入口。`_record_legacy_operation` 可重命名但审计参数脱敏/保留上限不变。
    - 更新 `tests/test_triage_fs.py` 的页面契约：picker 字段/`PICKER_FIELDS` 改测 `/app` 的 `index.html` + `picker.js` + `scan.js`/`collect.js`，不再要求出现在审阅模块内；新增 `/review`、`/review?token=`、`/static/workbench.html|css|js` 返回 404 或 401 断言；更新 `test_triage_server.py`/`test_triage_enhancements.py` 中 `/review` 响应断言为 `/app` 壳 + 模块文件；`t13_live_browser.py` 去掉直接访问 `/review`，改为断言 `/app#/review` 无 iframe、单 picker dialog、卡片与关键交互存在。
-   - 更新 README、AGENTS、T13/T15 状态与证据说明；grep 确认无 `/review`、`workbench.*`、`ui_page: "legacy"`、`.workbench-frame` 残留引用（历史计划文本除外）。
+   - 更新 `pages/review.js` 的说明文案：当前 CLI 工具页写着 `<a href="/">审阅工作台</a>`，`/` 已重定向到 `/app` 默认扫描页，需改为指向本页审阅 tab 或直接说明；更新 README、AGENTS、T13/T15 状态与证据说明；grep 确认无 `/review`、`workbench.*`、`ui_page: "legacy"`、`.workbench-frame` 残留引用（历史计划文本除外）。
    - **静态质量闸门**：新审阅模块 HTML/JS 模板中无 inline `style=`（包括 JS 拼接的 `style="..."`），模块顶层无 `document.addEventListener`/立即 `loadItems`，无 `window.REVISION` 依赖，全部 `node --check` 通过；`t13_live_browser.py` 不再使用 `frame_locator`，并断言 `/app#/review` 页面中 iframe 数量为 0。
 
 **验收门槛**：
