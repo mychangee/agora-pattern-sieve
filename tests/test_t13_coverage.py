@@ -96,8 +96,8 @@ def test_static_pages_and_option_markers():
         if page == "startup":
             continue
         text = (STATIC / "pages" / f"{page}.js").read_text(encoding="utf-8")
-        if page == "review":
-            text += "\n" + (STATIC / "pages" / "review-workbench.js").read_text(encoding="utf-8")
+        if page in ("review", "sort"):
+            text += "\n" + (STATIC / "pages" / "review-core.js").read_text(encoding="utf-8")
         command = row["command"]
         if row.get("api_only"):
             continue
@@ -137,3 +137,17 @@ def test_static_js_helper_unit_tests_with_node():
     test_file = Path(__file__).resolve().parent / "static_js" / "t13_helpers.test.mjs"
     proc = subprocess.run([node, "--test", str(test_file)], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_t16_review_sort_page_markers_and_no_mode():
+    review = (STATIC / "pages" / "review.js").read_text(encoding="utf-8")
+    sort = (STATIC / "pages" / "sort.js").read_text(encoding="utf-8")
+    core = (STATIC / "pages" / "review-core.js").read_text(encoding="utf-8")
+    assert 'data-cli-command="triage label"' in review
+    assert 'data-cli-command="triage conflicts"' in review
+    assert 'data-cli-command="triage move"' in sort
+    assert 'data-cli-command="triage undo"' in sort
+    assert "data-move" not in review and "label_and_move" not in review
+    assert "data-act" not in sort
+    assert "data-cli-command" not in core
+    assert "label_and_move" not in core

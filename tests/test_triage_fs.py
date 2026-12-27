@@ -279,7 +279,11 @@ def test_page_has_picker_fields_and_dialog():
     assert 'data-pick="scan-out"' in scan and 'data-pick-clear="scan-out"' in scan
     assert 'id="scan-config"' in scan and 'id="scan-root"' in scan
     assert 'data-pick="col-report"' in collect and 'data-pick-clear="col-report"' in collect
-    for name in ("workbench.html", "workbench.css", "workbench.js", "legacy-workbench.html"):
+    for name in ("workbench.html", "workbench.js", "legacy-workbench.html", "review-workbench.css"):
         assert not (static / name).exists()
-    review = (static / "pages" / "review-workbench.js").read_text(encoding="utf-8")
-    assert "mountReviewWorkbench" in review
+    assert (static / "workbench.css").is_file()
+    assert ".workbench" in (static / "workbench.css").read_text(encoding="utf-8")
+    review = (static / "pages" / "review-core.js").read_text(encoding="utf-8")
+    assert "mountReviewCore" in review
+    assert not (static / "review-workbench.css").exists()
+    assert not (static / "pages" / "review-workbench.js").exists()

@@ -506,6 +506,8 @@ def new_page(browser, server: FixtureServer, state: ScenarioState, *, token_url:
         expect(page.locator("#nav")).to_be_visible(timeout=10000)
         if route == "review":
             expect(page.locator("#review-workbench #state-info")).to_contain_text("张", timeout=10000)
+        elif route == "sort":
+            expect(page.locator("#sort-workbench #state-info")).to_contain_text("张", timeout=10000)
         else:
             expect(page.locator("#page h2")).to_be_visible(timeout=10000)
     return context, page
@@ -520,7 +522,7 @@ def shot(page, state: ScenarioState, name: str) -> None:
 
 def wait_revision(page, revision: str) -> None:
     page.wait_for_function(
-        "(rev) => { const node = document.querySelector('#review-workbench'); return node && node.dataset.revision === rev; }",
+        "(rev) => { const node = document.querySelector('[data-workbench]'); return node && node.dataset.revision === rev; }",
         arg=revision,
     )
 
@@ -705,23 +707,29 @@ def scenario_moves(ctx, scratch: Path, server: FixtureServer, state: ScenarioSta
     root = scratch / "triage"
     store = ctx["store"]
     assert_file(root / "review" / "m2.png")
-    page.locator("#mode").select_option("move")
+    expect(page.locator("#sort-workbench #items .card").first).to_be_visible()
+    page.goto(server.page_url("sort"), wait_until="domcontentloaded")
+    expect(page.locator("#sort-workbench #items .card").first).to_be_visible()
+    state.expect_dialog("确认将 1 张从 review 移动到 reject", accept=True)
     click_card_move(page, "m2.png", "reject")
     assert_file(root / "reject" / "m2.png")
     assert_file(root / "review" / "m2.png", exists=False)
     page.locator("#undo").click()
     assert_file(root / "review" / "m2.png")
-    page.locator("#mode").select_option("label_and_move")
+    # 标注页只改标签
+    page.goto(server.page_url("review"), wait_until="domcontentloaded")
+    expect(page.locator("#review-workbench #items .card").first).to_be_visible()
+    assert page.locator("#review-workbench button[data-move]").count() == 0
     click_card_act(page, "m2.png", "bad")
-    assert_file(root / "reject" / "m2.png")
-    assert_labels(store, "m2.png", label="bad", location="reject/m2.png")
+    assert_labels(store, "m2.png", label="bad", location="review/m2.png")
     page.locator("#undo").click()
-    assert_file(root / "review" / "m2.png")
     assert_labels(store, "m2.png", label="", location="review/m2.png")
-    page.locator("#mode").select_option("move")
+    # 分拣页批量移动
+    page.goto(server.page_url("sort"), wait_until="domcontentloaded")
+    expect(page.locator("#sort-workbench #items .card").first).to_be_visible()
     page.locator('.card[data-filename="m3.png"] input.select').check()
     state.expect_dialog("确认将 1 张移动到 reject", accept=True)
-    page.locator('[data-bulk="reject"]').click()
+    page.locator('[data-move-bulk="reject"]').click()
     assert_file(root / "reject" / "m3.png")
     page.locator("#undo").click()
     assert_file(root / "keep" / "m3.png")
@@ -982,7 +990,7 @@ SCENARIOS = [
     {"name": "filters", "fixture": "annotation", "root_rel": "annotation", "route": "review", "func": scenario_filter},
     {"name": "single", "fixture": "annotation", "root_rel": "annotation", "route": "review", "func": scenario_single},
     {"name": "batch", "fixture": "annotation", "root_rel": "annotation", "route": "review", "func": scenario_batch},
-    {"name": "moves", "fixture": "triage", "root_rel": "triage", "route": "review", "func": scenario_moves},
+    {"name": "moves", "fixture": "triage", "root_rel": "triage", "route": "sort", "func": scenario_moves},
     {"name": "collect", "fixture": "annotation", "root_rel": "annotation", "route": "collect", "func": scenario_collect},
     {"name": "conflicts", "fixture": "conflict", "root_rel": "annotation", "route": "review", "func": scenario_conflicts},
     {"name": "triage-mismatch", "fixture": "triage", "root_rel": "triage", "route": "review", "func": scenario_triage_mismatch},

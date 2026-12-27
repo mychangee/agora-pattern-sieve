@@ -106,14 +106,18 @@ def test_app_shell_static_bootstrap_and_auth(tmp_path: Path):
         status, raw, headers = req(server, "GET", "/static/app.js", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 200 and b"registerRoute" in raw
         assert headers["content-type"].startswith("text/javascript")
-        status, raw, headers = req(server, "GET", "/static/pages/review-workbench.js", auth=False, headers={"Cookie": "sieve_session=tok"})
-        assert status == 200 and b"mountReviewWorkbench" in raw
+        status, raw, headers = req(server, "GET", "/static/pages/review-core.js", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 200 and b"mountReviewCore" in raw
         assert headers["content-type"].startswith("text/javascript")
-        status, raw, _ = req(server, "GET", "/static/review-workbench.css", auth=False, headers={"Cookie": "sieve_session=tok"})
-        assert status == 200 and b".review-workbench" in raw
-        status, _, _ = req(server, "GET", "/static/workbench.js", auth=False, headers={"Cookie": "sieve_session=tok"})
+        status, raw, _ = req(server, "GET", "/static/pages/sort.js", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 200 and b"mountReviewCore" in raw
+        status, raw, _ = req(server, "GET", "/static/workbench.css", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 200 and b".workbench" in raw
+        status, _, _ = req(server, "GET", "/static/review-workbench.css", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 404
-        status, _, _ = req(server, "GET", "/static/workbench.css", auth=False, headers={"Cookie": "sieve_session=tok"})
+        status, _, _ = req(server, "GET", "/static/pages/review-workbench.js", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 404
+        status, _, _ = req(server, "GET", "/static/workbench.js", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 404
         status, _, _ = req(server, "GET", "/static/app.js", auth=False)
         assert status == 401

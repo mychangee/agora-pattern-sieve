@@ -6,7 +6,7 @@
   <meta name="csrf-token" content="__CSRF_TOKEN__">
   <title>pattern-sieve 工作台</title>
   <link rel="stylesheet" href="/static/styles.css">
-  <link rel="stylesheet" href="/static/review-workbench.css">
+  <link rel="stylesheet" href="/static/workbench.css">
 </head>
 <body>
 <div id="app">
@@ -15,6 +15,7 @@
     <nav id="nav">
       <a href="#/scan" data-route="scan">扫描</a>
       <a href="#/review" data-route="review">审阅与标注</a>
+      <a href="#/sort" data-route="sort">三桶分拣</a>
       <a href="#/collect" data-route="collect">候选采集</a>
       <a href="#/apply" data-route="apply">归档搬运</a>
       <a href="#/models" data-route="models">模型管理</a>
@@ -27,7 +28,7 @@
     <header class="topbar">
       <strong id="page-title">工作台</strong>
       <span id="global-status" class="muted"></span>
-      <a class="workbench-link" href="#/review">审阅工作台</a>
+      <a class="workbench-link" href="#/review">标注工作台</a>
     </header>
     <div id="session-banner" class="banner" hidden>会话已失效，请重新打开终端打印的 URL。</div>
     <div id="conflict-banner" class="banner" hidden><span id="conflict-text">数据已变化，请重新载入。</span> <button type="button" id="conflict-reload">重新载入</button></div>

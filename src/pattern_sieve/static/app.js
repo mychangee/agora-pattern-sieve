@@ -3,6 +3,7 @@ import { initPicker } from "./picker.js";
 import { handleRoute, initRouter, registerRoute, setDirty } from "./router.js";
 import scanPage from "./pages/scan.js";
 import reviewPage from "./pages/review.js";
+import sortPage from "./pages/sort.js";
 import collectPage from "./pages/collect.js";
 import applyPage from "./pages/apply.js";
 import modelsPage from "./pages/models.js";
@@ -12,6 +13,7 @@ import { jobTracker } from "./jobs.js";
 
 registerRoute("scan", scanPage);
 registerRoute("review", reviewPage);
+registerRoute("sort", sortPage);
 registerRoute("collect", collectPage);
 registerRoute("apply", applyPage);
 registerRoute("models", modelsPage);

@@ -196,9 +196,11 @@ def test_server_origin_csrf_bootstrap_csp_and_limits(tmp_path: Path):
         csp = headers["content-security-policy"]
         assert "script-src 'self'" in csp and "unsafe-inline" not in csp.split("script-src")[1]
         assert b"/static/app.js" in raw
-        status, raw, headers = _req(server, "GET", "/static/pages/review-workbench.js", auth=False, headers={"Cookie": cookie})
-        assert status == 200 and "批量".encode("utf-8") in raw
+        status, raw, headers = _req(server, "GET", "/static/pages/review-core.js", auth=False, headers={"Cookie": cookie})
+        assert status == 200 and b"mountReviewCore" in raw
         assert "unsafe-inline" not in headers["content-security-policy"].split("script-src")[1]
+        status, raw, _ = _req(server, "GET", "/static/pages/sort.js", auth=False, headers={"Cookie": cookie})
+        assert status == 200 and "批量移动".encode("utf-8") in raw or "triage move".encode("utf-8") in raw
     finally:
         server.shutdown()
         server.server_close()

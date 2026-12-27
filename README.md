@@ -214,11 +214,11 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 
 `sieve triage serve annotation` 现在只打印统一工作台 URL `/app?token=...`：
 
-- `/app` 侧栏页面：扫描、审阅与标注、候选采集、归档搬运、模型管理、提示词分析、配置与关于。
+- `/app` 侧栏页面：扫描、审阅与标注、三桶分拣、候选采集、归档搬运、模型管理、提示词分析、配置与关于。
 - 新 API 包括 `/api/about`、`/api/config/preview`、`/api/scan/config-preview`、`/api/models/list|verify`、`/api/jobs/models-fetch`、`/api/jobs/prompt-report`、`/api/apply/preview|commit`、`/api/prompt/variants|compare`、`/api/triage/*`、`/api/actions` 与白名单 `/api/artifacts/<id>/<name>`。
-- `/app` 是唯一工作台入口（侧栏 7 页面）；`/app#/review` 直接挂载原生静态审阅模块，不再使用 iframe。
+- `/app` 是唯一工作台入口（侧栏 8 页面）；`/app#/review` 是只改标签的标注页（冲突修复例外），`/app#/sort` 是只做 `keep/review/reject` 三桶移动的分拣页。
 - 本阶段共有 160 默认测试 + 8 ml 测试；真实浏览器 smoke 工具在 `.omo/tools/t13_live_browser.py`，证据在 `.omo/evidence/t13-live-*`。
-- `/` 不再提供独立工作台，访问会 303 重定向到 `/app`；`/review`、旧 `workbench.html/css/js` 与旧 `_html_page`/`/legacy` 回退已删除；审阅模块使用 `/static/pages/review-workbench.js` 与作用域 CSS，静态页使用 `script-src 'self'` CSP。
+- `/` 不再提供独立工作台，访问会 303 重定向到 `/app`；`/review`、旧 `workbench.html/css/js` 与旧 `_html_page`/`/legacy` 回退已删除；标注/分拣共用 `/static/pages/review-core.js`、页面模块 `review.js`/`sort.js` 与作用域 CSS `/static/workbench.css`，静态页使用 `script-src 'self'` CSP。
 
 ## 标注与审阅工作台（T12）
 
@@ -296,5 +296,5 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fet
 
 - 实施计划与调研证据：`.omo/plans/pattern-sieve.md`、`.omo/evidence/`
 - 标注目录与说明：`annotation/README.md`、`annotation/labels.tsv`、`annotation/docs/`
-- 提示词闭环分析（T11，已实现，待受控生成批次验证）、工作台与候选采集（T12，含剩余增强与真实浏览器验收）、CLI 全功能 UI 覆盖（T13，已完成；T15 已把审阅工作台并入 `/app`）：见 `.omo/plans/pattern-sieve.md` 的 T11 / T12 / T13 章节；浏览器验收证据见 `.omo/evidence/t12-live-report.md`，T11 证据见 `.omo/evidence/t11-prompt-analysis.md`，复跑工具见 `.omo/tools/README.md`
+- 提示词闭环分析（T11，已实现，待受控生成批次验证）、工作台与候选采集（T12，含剩余增强与真实浏览器验收）、CLI 全功能 UI 覆盖（T13，已完成；T15 静态审阅工作台；T16 拆分标注页 `/app#/review` 与三桶分拣页 `/app#/sort`）：见 `.omo/plans/pattern-sieve.md` 的 T11 / T12 / T13 章节；浏览器验收证据见 `.omo/evidence/t12-live-report.md`，T11 证据见 `.omo/evidence/t11-prompt-analysis.md`，复跑工具见 `.omo/tools/README.md`
 - 二期模型清单与待补验证样本：`.omo/evidence/pending-inputs.md`
