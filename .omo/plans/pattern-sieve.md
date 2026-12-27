@@ -10,7 +10,7 @@
 
 **Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1.5 天；T13 CLI 全功能 UI 覆盖另计约 1 到 1.5 天，需 T10/T11/T12 完成后开始）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-27）：T1 到 T9、F1 到 F4、T10、T11（代码与基线分析，待用户受控生成批次验证）、T12（含剩余增强）、T13（含 R1-R4 与 `/legacy` 清理）均已完成；160 默认 + 8 ml 测试通过。T12 真实浏览器验收：共享 Playwright 1.66.1 + Chromium headless，10/10 场景在 `/` 与 `/review` 通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-static-report.md`；T11 基线证据见 `.omo/evidence/t11-prompt-analysis.md`；T13 静态审阅工作台已完成；T15 已完成：审阅模块原生并入 `/app#/review`，`/review`、旧 `workbench.html/css/js`、iframe 与 `/legacy`/旧 `_html_page` 已删除，`/app` 唯一入口、`/` 303 重定向到 `/app`；T12 10 场景与 T13 smoke 在 `/app` 原生路由通过，legacy API 写路由有操作审计，CLI conflicts 有写锁。T14（质量评估/回滚/缓存等 7 项增强，已审阅补充，约 6 到 8 天）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-27）：T1 到 T9、F1 到 F4、T10、T11（代码与基线分析，待用户受控生成批次验证）、T12（含剩余增强）、T13（含 R1-R4 与 `/legacy` 清理）均已完成；160 默认 + 8 ml 测试通过。T12 真实浏览器验收：共享 Playwright 1.66.1 + Chromium headless，10/10 场景在 `/` 与 `/review` 通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-static-report.md`；T11 基线证据见 `.omo/evidence/t11-prompt-analysis.md`；T13 静态审阅工作台已完成；T15 已完成：审阅模块原生并入 `/app#/review`，`/review`、旧 `workbench.html/css/js`、iframe 与 `/legacy`/旧 `_html_page` 已删除，`/app` 唯一入口、`/` 303 重定向到 `/app`；T12 10 场景与 T13 smoke 在 `/app` 原生路由通过，legacy API 写路由有操作审计，CLI conflicts 有写锁。T14 已开始：T14A（`sieve eval`、`sieve apply --undo`、mapping sha256/预检/回滚日志、UI 入口与测试）已实现；T14B（增量缓存、variant 归属）与 T14C（重复簇、灯箱/动态筛选、doctor）待实现。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -949,7 +949,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 **边界**：不新增 CLI 之外功能；不引入远程 SD、云端鉴权、多用户、CDN、前端构建链；不改变 T10/T11/T12 安全边界；不自动下载模型、不自动生成图片、不搬运或删除未确认文件。
 
-## T14：质量评估与长期使用增强（已登记，待实现，约 6 到 8 天）
+## T14：质量评估与长期使用增强（T14A 已实现，T14B/T14C 待实现，约 6 到 8 天）
 
 **定位**：补齐 T1 到 T13 之外、实际使用中缺失的评估、回滚、增量缓存和复核体验。不自动删除、不自动生成图片、不调用远程 SD；沿用全部现有安全边界与默认离线测试要求。
 
@@ -967,6 +967,8 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
   - 缓存采用逐维度 pre-finish 缓存 + 跨图 `finish_batch` 重跑；`--refresh` 忽略读取但写入新结果，`--no-cache` 不读不写，默认 `--cache-max-mb 512`，写入/启动时按 LRU 清理缓存目录文件。
   - 动态筛选状态以 `#/review?...` hash query 为主，复杂状态用 sessionStorage 兜底；原图端点固定 `GET /api/image/<filename>`；facets 固定 `GET /api/facets`。
   - doctor 固定独立 `GET /api/doctor`，不扩展 `/api/about`；`sieve doctor --root` 默认当前目录，`--config` 默认 `<root>/sieve.toml`（存在时）否则默认配置。
+
+**实现记录（2026-12-27）**：T14A 已落地 `service_eval.py`（`sieve eval` 混淆矩阵、两种 bad 检出、Wilson CI、flag 诊断、source/split 分层、阈值 sweep、CSP/API/CLI/UI 表单）与 `service_apply.apply_undo`（mapping `sha256` 列、旧 mapping 策略、partial 拒绝、全量预检、重复执行幂等、undo 日志、`GET/POST /api/eval`、`POST /api/apply/undo` 与 UI 控件）。新增 `tests/test_t14_eval_undo.py`，默认 164 测试通过。
 
 ### 1. `sieve eval`：人工标签评估机器 verdict 与阈值
 

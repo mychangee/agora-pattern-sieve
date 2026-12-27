@@ -82,6 +82,7 @@ def plan_moves(
                 "dimensions": dims,
                 "codes": codes,
                 "reasons": reasons,
+                "sha256": actual,
             }
         )
     return moves, skipped
@@ -89,7 +90,7 @@ def plan_moves(
 
 def write_mapping(batch_dir: Path, moves: list[dict[str, Any]]) -> Path:
     path = batch_dir / "mapping.tsv"
-    lines = ["source\ttarget\tverdict\tdimensions\tcodes\treasons"]
+    lines = ["source\ttarget\tverdict\tdimensions\tcodes\treasons\tsha256"]
     for move in moves:
         row = [
             str(move["source"]),
@@ -98,6 +99,7 @@ def write_mapping(batch_dir: Path, moves: list[dict[str, Any]]) -> Path:
             ",".join(move["dimensions"]),
             ",".join(move["codes"]),
             " | ".join(move["reasons"]),
+            str(move.get("sha256", "")),
         ]
         cleaned = [cell.replace("\t", " ").replace("\n", " ").replace("\r", " ") for cell in row]
         lines.append("\t".join(cleaned))

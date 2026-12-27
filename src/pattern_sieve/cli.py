@@ -17,8 +17,9 @@ from .mover import execute_moves, plan_moves, unique_batch_dir
 from .pipeline import run_pipeline
 from .errors import ServiceError
 from .prompt_analysis import PromptAnalysisError
-from .service_apply import ApplyRequest, apply_report
+from .service_apply import ApplyRequest, ApplyUndoRequest, apply_report, apply_undo
 from .service_common import ServiceError as _ServiceError  # noqa: F401
+from .service_eval import EvalRequest, run_eval
 from .service_models import (
     ModelsFetchRequest,
     ModelsRequest,
@@ -195,17 +196,33 @@ def scan_command(
 
 @app.command("apply")
 def apply_command(
-    report: Path = typer.Argument(..., help="report.json 路径。"),
-    dest: Path = typer.Option(..., "--dest", help="搬运目标目录。"),
+    report: Optional[Path] = typer.Argument(None, help="report.json 路径；--undo 时不需要。"),
+    dest: Optional[Path] = typer.Option(None, "--dest", help="搬运目标目录；--undo 时不需要。"),
     verdict: str = typer.Option("both", "--verdict", help="both | reject | review"),
     yes: bool = typer.Option(False, "--yes", help="真正执行搬运；默认 dry-run。"),
+    undo: Optional[Path] = typer.Option(None, "--undo", help="按 mapping.tsv 回滚搬运。"),
+    allow_unverified: bool = typer.Option(False, "--allow-unverified", help="允许回滚无 sha256 的旧 mapping。"),
+    allow_partial: bool = typer.Option(False, "--allow-partial", help="允许回滚 mapping.partial.tsv。"),
 ) -> None:
-    request = ApplyRequest(report=Path(report), dest=Path(dest), verdict=verdict, yes=yes)
     try:
-        result = apply_report(request)
+        if undo is not None:
+            if report is not None or dest is not None:
+                raise ServiceError("--undo 不能同时提供 report 或 --dest", code="validation_error")
+            result = apply_undo(ApplyUndoRequest(mapping=Path(undo), yes=yes, allow_unverified=allow_unverified, allow_partial=allow_partial))
+        else:
+            request = ApplyRequest(report=Path(report) if report else None, dest=Path(dest) if dest else None, verdict=verdict, yes=yes)
+            result = apply_report(request)
     except ServiceError as exc:
         typer.echo(f"错误：{exc}", err=True)
         raise typer.Exit(exc.exit_code)
+    if undo is not None:
+        if result.get("dry_run"):
+            for move in result.get("moves", []):
+                typer.echo(f"[dry-run] 回滚 {move['target']} -> {move['source']}")
+            typer.echo(f"dry-run：计划回滚 {len(result.get('moves', []))} 张，已完成 {len(result.get('already_done', []))} 张；加 --yes 才执行。")
+            return
+        typer.echo(f"已回滚 {result.get('moved', 0)} 张，mapping：{result.get('mapping')}，日志：{result.get('undo_log')}")
+        return
     for item in result.get("skipped", []):
         if item["reason"] == "drift":
             typer.echo(f"跳过（文件哈希与报告不一致）：{item['source']}", err=True)
@@ -222,6 +239,36 @@ def apply_command(
         typer.echo(f"没有需要搬运的文件（跳过 {result.get('skipped', 0)} 张）。")
         return
     typer.echo(f"已搬运 {result.get('moved', 0)} 张到 {result.get('batch_dir')}，mapping：{result['mapping']}")
+
+
+@app.command("eval")
+def eval_command(
+    reports: list[Path] = typer.Argument(..., help="一个或多个 report.json 路径。"),
+    labels: Path = typer.Option(Path("annotation/labels.tsv"), "--labels", help="标签 TSV 路径。"),
+    config: Optional[Path] = typer.Option(None, "--config", help="可选 TOML 配置。"),
+    splits: Optional[str] = typer.Option(None, "--splits", help="逗号分隔 split 过滤。"),
+    min_support: int = typer.Option(5, "--min-support", help="最小样本数。"),
+    out: Path = typer.Option(Path("sieve-eval-out"), "-o", "--out", help="输出目录。"),
+) -> None:
+    request = EvalRequest(
+        reports=[Path(path) for path in reports],
+        labels=Path(labels),
+        config=Path(config) if config else None,
+        splits=splits,
+        min_support=min_support,
+        out=Path(out),
+    )
+    try:
+        result = run_eval(request)
+    except ServiceError as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(exc.exit_code)
+    summary = result["result"]["summary"]
+    files = result["files"]
+    typer.echo(
+        f"评估：good {summary['human_good']}，bad {summary['human_bad']}，review {summary['human_review']}，"
+        f"未标注 {summary['human_unlabeled']}；报告：{files['json']}  {files['tsv']}  {files['md']}"
+    )
 
 
 @models_app.command("list")

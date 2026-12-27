@@ -22,6 +22,19 @@ export default {
         <p>日常标注、批量选择、冲突处理、快捷键与撤销在上方“审阅工作台”页签。下面是 CLI 等价工具表单，操作当前 served root。</p>
         <div class="muted">当前 served root：<span id="t12-root">加载中…</span></div>
       </section>
+      <section class="card" data-cli-command="eval">
+        <h3>人工标签评估</h3>
+        <div class="grid2">
+          <label class="field" data-cli-option="reports"><span>report.json（每行一个）</span><textarea id="eval-reports" placeholder="report.json"></textarea></label>
+          <label class="field" data-cli-option="--labels"><span>labels.tsv</span><input id="eval-labels" value="annotation/labels.tsv"></label>
+          <label class="field" data-cli-option="--config"><span>TOML 配置（可选）</span><input id="eval-config"></label>
+          <label class="field" data-cli-option="--splits"><span>splits（可选）</span><input id="eval-splits"></label>
+          <label class="field" data-cli-option="--min-support"><span>min-support</span><input id="eval-min-support" type="number" value="5" min="1"></label>
+          <label class="field" data-cli-option="-o"><span>输出目录</span><input id="eval-out" value="sieve-eval-out"></label>
+        </div>
+        <div class="row"><button type="button" id="eval-run">运行评估</button></div>
+        <div id="eval-result"></div>
+      </section>
       <section class="card" data-cli-command="triage export-labels">
         <h3>导出 labels</h3>
         <div class="row">
@@ -125,6 +138,17 @@ export default {
       try { show(`${id}-result`, await fn()); } catch (error) { show(`${id}-result`, error, true); }
     }
     api("/api/state").then((state) => { root.querySelector("#t12-root").textContent = state.root || ""; }).catch((error) => { root.querySelector("#t12-root").textContent = formatError(error); });
+    root.querySelector("#eval-run").addEventListener("click", () => run("eval", async () => {
+      const payload = {
+        reports: textValue("eval-reports").split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+        labels: textValue("eval-labels"),
+        splits: textValue("eval-splits") || null,
+        min_support: Number(textValue("eval-min-support") || 5),
+        out: textValue("eval-out"),
+      };
+      if (textValue("eval-config")) payload.config = textValue("eval-config");
+      return api("/api/eval", { method: "POST", body: JSON.stringify(payload) });
+    }));
     root.querySelector("#exp-run").addEventListener("click", () => run("exp", () => api("/api/triage/export-labels", { method: "POST", body: JSON.stringify({ out: textValue("exp-out") || null, bom: boolValue("exp-bom") }) })));
     root.querySelector("#il-run").addEventListener("click", () => run("il", () => api("/api/triage/import-labels", { method: "POST", body: JSON.stringify({ source: textValue("il-source"), revision: textValue("il-revision") || null }) })));
     root.querySelector("#imp-run").addEventListener("click", () => run("imp", () => api("/api/triage/import", { method: "POST", body: JSON.stringify({ report: textValue("imp-report") || null, source_buckets: textValue("imp-buckets") || null, latest: boolValue("imp-latest"), move: boolValue("imp-move"), yes: boolValue("imp-yes") }) })));

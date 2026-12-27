@@ -24,12 +24,15 @@ class ApplyCancelled(RuntimeError):
 
 @dataclass
 class ApplyRequest:
-    report: Path = opt(cli="report", help="report.json 路径。", path=True)
-    dest: Path = opt(cli="--dest", help="搬运目标目录。", path=True, write=True)
+    report: Path | None = opt(None, cli="report", help="report.json 路径。", path=True)
+    dest: Path | None = opt(None, cli="--dest", help="搬运目标目录。", path=True, write=True)
     verdict: str = opt("both", cli="--verdict", help="both | reject | review", choices=("both", "reject", "review"))
     yes: bool = opt(False, cli="--yes", help="真正执行搬运；默认 dry-run。", danger=True)
     plan_hash: str | None = opt(None, api="plan_hash", help="预览计划哈希。")
     timestamp: str | None = opt(None, api="timestamp", help="预览批次时间戳。")
+    undo: Path | None = opt(None, cli="--undo", help="按 mapping.tsv 回滚搬运。", path=True)
+    allow_unverified: bool = opt(False, cli="--allow-unverified", help="允许回滚无 sha256 的旧 mapping。")
+    allow_partial: bool = opt(False, cli="--allow-partial", help="允许回滚 mapping.partial.tsv。")
 
 
 def _load_report(report: Path) -> tuple[dict[str, Any], str]:
@@ -57,6 +60,8 @@ def _validate_moves(moves: list[dict[str, Any]], allow_roots: list[Path] | None,
 def _plan(request: ApplyRequest, *, allow_roots: list[Path] | None, forbidden_roots: list[Path] | None, timestamp: str | None = None) -> dict[str, Any]:
     if request.verdict not in ("both", "reject", "review"):
         raise ServiceError(f"未知 --verdict 值：{request.verdict}", code="validation_error", field_errors={"verdict": ["只能取 both/reject/review"]})
+    if request.report is None or request.dest is None:
+        raise ServiceError("apply 需要 report 与 --dest", code="validation_error", field_errors={"report": ["必填字段"], "dest": ["必填字段"]})
     report = ensure_within(request.report, allow_roots, label="报告路径")
     dest = ensure_within(request.dest, allow_roots, label="搬运目标目录")
     if dest.exists() and not dest.is_dir():
@@ -252,3 +257,171 @@ def apply_report(
         register_artifacts=register_artifacts,
         job_id=job_id,
     )
+
+
+@dataclass
+class ApplyUndoRequest:
+    mapping: Path | None = opt(None, cli="--undo", help="mapping.tsv 路径。", path=True)
+    yes: bool = opt(False, cli="--yes", help="真正执行回滚；默认 dry-run。", danger=True)
+    allow_unverified: bool = opt(False, cli="--allow-unverified", help="允许回滚无 sha256 的旧 mapping。")
+    allow_partial: bool = opt(False, cli="--allow-partial", help="允许回滚 mapping.partial.tsv。")
+
+
+def _decode_mapping(raw: bytes) -> str:
+    for encoding in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise ServiceError("mapping.tsv 编码无法识别", code="invalid_mapping")
+
+
+def _read_mapping_rows(mapping: Path) -> list[dict[str, str]]:
+    import csv
+    import io
+
+    text = _decode_mapping(mapping.read_bytes())
+    reader = csv.DictReader(io.StringIO(text), delimiter="\t")
+    if not reader.fieldnames or "source" not in reader.fieldnames or "target" not in reader.fieldnames:
+        raise ServiceError("mapping.tsv 缺少 source/target 列", code="invalid_mapping")
+    rows = [dict(row) for row in reader if (row.get("source") or "").strip() and (row.get("target") or "").strip()]
+    if not rows:
+        raise ServiceError("mapping.tsv 没有可回滚的行", code="invalid_mapping")
+    return rows
+
+
+def _check_forbidden(path: Path, forbidden_roots: list[Path] | None) -> None:
+    if not forbidden_roots:
+        return
+    resolved = path.resolve()
+    for forbidden in forbidden_roots:
+        forbidden = Path(forbidden).resolve()
+        if resolved == forbidden or forbidden in resolved.parents:
+            raise ServiceError(f"禁止回滚冻结目录文件：{path}", code="path_not_allowed")
+
+
+def apply_undo(
+    request: ApplyUndoRequest | ApplyRequest,
+    *,
+    allow_roots: list[Path] | None = None,
+    forbidden_roots: list[Path] | None = None,
+) -> dict[str, Any]:
+    mapping = request.undo if isinstance(request, ApplyRequest) else request.mapping
+    if mapping is None:
+        raise ServiceError("apply --undo 需要 mapping.tsv 路径", code="validation_error", field_errors={"undo": ["必填字段"]})
+    mapping = ensure_within(mapping, allow_roots, label="mapping 路径")
+    if not mapping.is_file():
+        raise ServiceError(f"找不到 mapping.tsv：{mapping}", code="missing_mapping")
+    if mapping.name == "mapping.partial.tsv" and not request.allow_partial:
+        raise ServiceError("mapping.partial.tsv 默认不允许回滚；如确认请加 --allow-partial", code="partial_mapping")
+    batch_dir = mapping.resolve().parent
+    rows = _read_mapping_rows(mapping)
+    conflicts: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    already_done: list[dict[str, Any]] = []
+    seen_sources: set[Path] = set()
+    seen_targets: set[Path] = set()
+    for index, row in enumerate(rows, start=2):
+        source = Path(row["source"]).expanduser().resolve()
+        target = Path(row["target"]).expanduser().resolve()
+        expected_sha = (row.get("sha256") or "").strip()
+        if source in seen_sources or target in seen_targets:
+            conflicts.append({"line": index, "source": str(source), "target": str(target), "reason": "duplicate_path"})
+            continue
+        seen_sources.add(source)
+        seen_targets.add(target)
+        try:
+            _check_forbidden(source, forbidden_roots)
+            _check_forbidden(target, forbidden_roots)
+        except ServiceError as exc:
+            conflicts.append({"line": index, "source": str(source), "target": str(target), "reason": exc.code, "message": str(exc)})
+            continue
+        if batch_dir not in target.parents:
+            conflicts.append({"line": index, "source": str(source), "target": str(target), "reason": "target_outside_batch"})
+            continue
+        if source.exists() and not source.is_file():
+            conflicts.append({"line": index, "source": str(source), "target": str(target), "reason": "source_not_file"})
+            continue
+        if target.exists() and not target.is_file():
+            conflicts.append({"line": index, "source": str(source), "target": str(target), "reason": "target_not_file"})
+            continue
+        if not expected_sha and not request.allow_unverified:
+            conflicts.append({"line": index, "source": str(source), "target": str(target), "reason": "unverified_mapping"})
+            continue
+        if target.exists() and source.exists():
+            conflicts.append({"line": index, "source": str(source), "target": str(target), "reason": "source_occupied"})
+            continue
+        if target.exists():
+            actual_sha = file_sha256(target)
+            if expected_sha and actual_sha != expected_sha:
+                conflicts.append({"line": index, "source": str(source), "target": str(target), "reason": "sha_changed", "expected": expected_sha, "actual": actual_sha})
+                continue
+            pending.append({"source": str(source), "target": str(target), "sha256": actual_sha, "line": index})
+            continue
+        if source.exists():
+            actual_sha = file_sha256(source)
+            if expected_sha and actual_sha != expected_sha:
+                conflicts.append({"line": index, "source": str(source), "target": str(target), "reason": "sha_changed", "expected": expected_sha, "actual": actual_sha})
+                continue
+            already_done.append({"source": str(source), "target": str(target), "line": index})
+            continue
+        conflicts.append({"line": index, "source": str(source), "target": str(target), "reason": "target_missing"})
+    if conflicts:
+        raise ServiceError(
+            "mapping 回滚预检失败，整批拒绝",
+            code="undo_conflict",
+            http_status=409,
+            details={"conflicts": conflicts, "pending": pending, "already_done": already_done},
+        )
+    if not request.yes:
+        return {
+            "exit_code": 0,
+            "dry_run": True,
+            "mapping": str(mapping),
+            "moves": pending,
+            "moves_total": len(pending),
+            "already_done": already_done,
+            "conflicts": [],
+        }
+    lock_ctx = OperationLock(batch_dir, mode="exclusive", blocking=False)
+    lock_ctx.__enter__()
+    completed: list[dict[str, Any]] = []
+    try:
+        for move in pending:
+            source = Path(move["source"])
+            target = Path(move["target"])
+            if source.exists() or not target.is_file():
+                raise ServiceError(f"回滚预检后文件状态变化：{target}", code="undo_conflict", http_status=409)
+            source.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(target), str(source))
+            completed.append(move)
+    except Exception:
+        for move in reversed(completed):
+            source = Path(move["source"])
+            target = Path(move["target"])
+            if source.is_file() and not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(source), str(target))
+        raise
+    finally:
+        lock_ctx.__exit__(None, None, None)
+    log_path = mapping.with_name(mapping.name + ".undo.jsonl")
+    record = {
+        "undone_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "mapping": str(mapping),
+        "moved": completed,
+        "already_done": already_done,
+        "exit_code": 0,
+    }
+    with log_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return {
+        "exit_code": 0,
+        "dry_run": False,
+        "mapping": str(mapping),
+        "moved": len(completed),
+        "moves": completed,
+        "already_done": already_done,
+        "conflicts": [],
+        "undo_log": str(log_path),
+    }
