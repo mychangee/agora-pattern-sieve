@@ -1081,12 +1081,12 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 **页面职责（精确）**：
 
-- **`/app#/review` 标注页**（页面标题“审阅与标注”，工作台 `h1`“审阅工作台”保持兼容或统一改“标注工作台”并在测试同步）
+- **`/app#/review` 标注页**（页面标题“审阅与标注”，工作台 `h1` 保持“审阅工作台”不变，避免无谓改动测试断言）
   - 卡片、筛选/多选筛选/搜索/排序/分页、备注、批量备注、`G/B/U` 标注、`Z` 撤销最近动作、灯箱、冲突页签、重复簇只读视图、CLI 工具页签保留：`eval`、`triage export-labels`、`triage import-labels`、`triage import`、`triage migrate-annotation`、`triage export-validation`、`triage verify-validation`。
   - 移除 `#mode`、批量/卡片三桶移动按钮与 `label_and_move`/`move` 分支；快捷键和标注按钮只发 `action: "label"`（备注 `action: "note"`）。
   - **冲突页明确例外**：冲突解决保留在标注页；其中 `trust_label` 在非冻结 triage 工作区会移动文件，作为“冲突修复”例外路径，保留确认弹窗与冻结拒绝；不作为日常分拣入口。UI 需在冲突页显示该动作会移动文件的提示。
   - 冻结 annotation 下标注正常可用；页面不出现 `data-move` / `data-move-bulk` 三桶移动控件。
-- **`/app#/sort` 分拣页**（页面标题“三桶分拣”）
+- **`/app#/sort` 分拣页**（页面标题“三桶分拣”，工作台 `h1`“三桶分拣”）
   - 桶选择/筛选（全部、keep、review、reject，使用现有 `/api/items?filter=<bucket>` 的 `bucket == f or sieve_verdict == f` 语义），支持 `#/sort?bucket=review` 深链；支持搜索/排序/分页、卡片网格与灯箱、多选筛选（与标注页相同的 facets 来源但独立状态 key）。
   - 单张移动：卡片 `data-move="keep|review|reject"`；批量移动：勾选后 `data-move-bulk`（只使用该属性，不再复用 `data-bulk`）；每次确认显示数量与目标桶；不使用 `G/B/U` 快捷键做移动。
   - 撤销按钮调用 `/api/undo`（全局最近动作），按钮/提示显示最近动作类型；不新增按类型撤销 API。
@@ -1100,7 +1100,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - 标注页专用：`data-act`、`data-bulk`、`data-label-bulk`（如需区分）、`#review-workbench`（或统一 `[data-workbench]` 根）。
 - 分拣页专用：`data-move`、`data-move-bulk`、`#sort-workbench`；两页根节点都带 `data-workbench` 与 `dataset.revision`，`t12_live_browser.py` 的 `wait_revision` 改为查询 `[data-workbench]`。
 - 两页 `#items`、`.card`、`#pager`、`#multi-filter`、`#lightbox`、`#toast` 等选择器一致，测试改用页面根前缀（如 `#sort-workbench #items`）避免跨页歧义。
-- `review-core.js` 负责共享卡片、筛选/facets、多选筛选、分页、选择/Shift 连选、灯箱、toast、事件绑定、cleanup、`dataset.revision`；页面传入 `{ root, page: "review"|"sort", storageKey: "sieveReviewFilters"|"sieveSortFilters", hashPrefix: "#/review"|"#/sort", mode: "label"|"move", frozen }`。
+- `review-core.js` 负责共享卡片、筛选/facets、多选筛选、分页、选择/Shift 连选、灯箱、toast、事件绑定、cleanup、`dataset.revision`，并统一调用一次 `/api/state`（通过回调把 state 交给页面，去掉 `/api/state` 重复请求）；页面传入 `{ root, page: "review"|"sort", storageKey: "sieveReviewFilters"|"sieveSortFilters", hashPrefix: "#/review"|"#/sort", mode: "label"|"move", frozen }`。
 - 动作按钮由页面层渲染/绑定：标注页只渲染 `data-act`/`data-bulk`；分拣页只渲染 `data-move`/`data-move-bulk` 与桶控件，避免 core 内分支继续耦合。
 - `review-workbench.js` 删除或缩为兼容转发（仅当有外部引用时保留一个版本）；`review-workbench.css` 重命名为 `workbench.css`（类名 `.workbench` 或保留 `.review-workbench`），同步 `index.html` 与全部测试引用。
 - 错误处理：标注页保持 `silentConflict:true` 的 API 包装，用 `#selection-errors` 展示标注冲突；分拣页使用默认 `api`，409/revision 冲突触发全局 conflict banner 并重新拉取列表/状态，冻结 `read_only` 显示只读提示，不静默丢弃选择。
