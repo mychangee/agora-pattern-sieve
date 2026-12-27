@@ -1,0 +1,136 @@
+import { api, formatError } from "./api.js";
+import { el, esc, textValue } from "./dom.js";
+
+let state = null;
+
+function parentOf(path) {
+  const trimmed = String(path || "").replace(/\/+$/, "");
+  if (!trimmed || trimmed === "/") return "";
+  const idx = trimmed.lastIndexOf("/");
+  return idx <= 0 ? (idx === 0 ? "/" : "") : trimmed.slice(0, idx);
+}
+
+function joinPath(base, name) {
+  return base.endsWith("/") ? `${base}${name}` : `${base}/${name}`;
+}
+
+async function load(path, opts = {}) {
+  if (!state) return;
+  const seq = ++state.seq;
+  const params = new URLSearchParams();
+  if (path) params.set("path", path);
+  params.set("mode", state.config.mode || "dir");
+  if (state.config.exts?.length) params.set("ext", state.config.exts.join(","));
+  params.set("hidden", document.getElementById("picker-hidden").checked ? "1" : "0");
+  try {
+    const data = await api(`/api/fs/list?${params}`);
+    if (!state || seq !== state.seq) return;
+    state.data = data;
+    state.selected = null;
+    if (opts.preselect) state.selected = data.entries.find((entry) => entry.name === opts.preselect) || null;
+    document.getElementById("picker-error").textContent = "";
+    render();
+  } catch (error) {
+    if (seq === state.seq) document.getElementById("picker-error").textContent = formatError(error);
+    throw error;
+  }
+}
+
+function render() {
+  const data = state.data;
+  if (!data) return;
+  document.getElementById("picker-path").textContent = data.path;
+  const roots = document.getElementById("picker-roots");
+  roots.innerHTML = data.roots.map((root) => `<option value="${esc(root)}">${esc(root)}</option>`).join("");
+  roots.value = data.root;
+  document.getElementById("picker-up").disabled = !data.parent;
+  const list = document.getElementById("picker-list");
+  list.innerHTML = "";
+  if (!data.entries.length) list.append(el("div", { class: "muted", text: "没有可选项" }));
+  for (const entry of data.entries) {
+    const row = el("button", { type: "button", class: `picker-entry${state.selected?.path === entry.path ? " selected" : ""}`, text: `${entry.type === "dir" ? "📁 " : "📄 "}${entry.name}` });
+    row.onclick = () => { state.selected = entry; render(); };
+    row.ondblclick = () => {
+      if (entry.type === "dir") load(entry.path).catch(() => {});
+      else if (state.config.mode === "file") chooseFile();
+    };
+    list.append(row);
+  }
+  const isDir = state.config.mode !== "file";
+  document.getElementById("picker-choose-dir").hidden = !isDir;
+  document.getElementById("picker-choose-file").hidden = isDir;
+  document.getElementById("picker-choose-file").disabled = !(state.selected && state.selected.type === "file");
+  document.getElementById("picker-new-row").hidden = !state.config.allowNewSubdir;
+}
+
+function chooseFile() {
+  if (!state?.selected || state.selected.type !== "file") return;
+  state.onPick(state.selected.path);
+  close();
+}
+
+function close() {
+  const dialog = document.getElementById("picker-dialog");
+  if (dialog.open) dialog.close();
+  const field = state?.field;
+  state = null;
+  if (field) document.getElementById(field)?.focus();
+}
+
+export async function openPicker(field, config = {}, onPick = null) {
+  state = { field, config, seq: 0, data: null, selected: null, onPick: onPick || ((value) => { const input = document.getElementById(field); if (input) input.value = value; }) };
+  document.getElementById("picker-error").textContent = "";
+  document.getElementById("picker-hidden").checked = false;
+  document.getElementById("picker-jump").value = "";
+  document.getElementById("picker-new-name").value = "";
+  document.getElementById("picker-list").innerHTML = "";
+  document.getElementById("picker-title").textContent = config.title || (config.mode === "file" ? "选择文件" : "选择目录");
+  document.getElementById("picker-choose-dir").textContent = config.allowNewSubdir ? "选择当前目录 / 新建" : "选择当前目录";
+  document.getElementById("picker-dialog").showModal();
+  const input = document.getElementById(field);
+  let candidate = (input?.value || localStorage.getItem(`sievePicker:${field}`) || "").trim();
+  let preselect = "";
+  if (candidate && config.mode === "file") preselect = candidate.split("/").filter(Boolean).pop() || "";
+  let steps = 0;
+  while (candidate) {
+    try {
+      await load(candidate, { preselect });
+      return;
+    } catch (error) {
+      if (error.code === "not_a_directory") { preselect = candidate.split("/").filter(Boolean).pop() || ""; candidate = parentOf(candidate); }
+      else if (error.code === "dir_not_found" || error.code === "path_not_allowed") candidate = parentOf(candidate);
+      else break;
+      steps++;
+      if (steps > 20) { candidate = ""; break; }
+    }
+  }
+  try { await load(""); } catch (error) { document.getElementById("picker-error").textContent = formatError(error); }
+}
+
+export function initPicker() {
+  document.getElementById("picker-up").onclick = () => { if (state?.data?.parent) load(state.data.parent).catch(() => {}); };
+  document.getElementById("picker-refresh").onclick = () => { if (state?.data) load(state.data.path).catch(() => {}); };
+  document.getElementById("picker-hidden").onchange = () => { if (state?.data) load(state.data.path).catch(() => {}); };
+  document.getElementById("picker-go").onclick = () => { const value = textValue("picker-jump"); if (value) load(value).catch(() => {}); };
+  document.getElementById("picker-jump").onkeydown = (event) => { if (event.key === "Enter") { event.preventDefault(); const value = textValue("picker-jump"); if (value) load(value).catch(() => {}); } };
+  document.getElementById("picker-roots").onchange = (event) => { if (state && event.target.value) load(event.target.value).catch(() => {}); };
+  document.getElementById("picker-choose-dir").onclick = () => {
+    if (!state?.data) return;
+    let value = state.data.path;
+    if (state.config.allowNewSubdir) {
+      const name = textValue("picker-new-name");
+      if (name) {
+        if (name.includes("/") || name.includes("\\") || name === "." || name === "..") {
+          document.getElementById("picker-error").textContent = "新建子目录名只能是单个路径段";
+          return;
+        }
+        value = joinPath(value, name);
+      }
+    }
+    state.onPick(value);
+    close();
+  };
+  document.getElementById("picker-choose-file").onclick = chooseFile;
+  document.getElementById("picker-cancel").onclick = close;
+  document.getElementById("picker-dialog").addEventListener("cancel", (event) => { event.preventDefault(); close(); });
+}

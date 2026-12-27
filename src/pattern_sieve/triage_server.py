@@ -14,6 +14,9 @@ from typing import Any
 
 from PIL import Image
 
+from .errors import ServiceError
+from .models import ModelError
+from .prompt_analysis import PromptAnalysisError
 from .triage import (
     NotFoundError,
     TriageError,
@@ -23,6 +26,8 @@ from .triage import (
     collect_undo,
 )
 from .triage_jobs import JobManager
+from .web import WebContext, dispatch_route
+from .workspace import ArtifactRegistry
 
 BASE_HEADERS = {
     "Cache-Control": "no-store",
@@ -396,7 +401,8 @@ class TriageHTTPServer(ThreadingHTTPServer):
         self.report_cache: dict[str, tuple[int, int, dict[str, dict[str, Any]]]] = {}
         self.bootstrap_used = False
         self.bootstrap_expires = time.monotonic() + BOOTSTRAP_TTL_SECONDS
-        self.jobs = JobManager(store, self.allow_roots)
+        self.artifacts = ArtifactRegistry(store.root, allow_roots=self.allow_roots)
+        self.jobs = JobManager(store, self.allow_roots, artifact_registry=self.artifacts)
 
     def close(self) -> None:
         self.jobs.shutdown()
@@ -441,13 +447,17 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"), extra=extra)
 
     def _error(self, exc: Exception) -> None:
-        if isinstance(exc, TriageError):
-            payload: dict[str, Any] = {"ok": False, "code": exc.code, "message": str(exc)}
+        if isinstance(exc, ServiceError):
+            self._json(exc.http_status, exc.payload())
+        elif isinstance(exc, TriageError):
+            payload: dict[str, Any] = {"ok": False, "code": exc.code, "message": str(exc), "exit_code": exc.status if 0 < exc.status < 125 else 2}
             if exc.details:
                 payload["details"] = exc.details
             self._json(exc.status, payload)
+        elif isinstance(exc, (ModelError, PromptAnalysisError)):
+            self._json(400, {"ok": False, "code": getattr(exc, "code", "bad_request"), "message": str(exc), "exit_code": 2})
         else:
-            self._json(500, {"ok": False, "code": "internal_error", "message": str(exc)})
+            self._json(500, {"ok": False, "code": "internal_error", "message": str(exc), "exit_code": 2})
 
     def _host_ok(self) -> bool:
         host = (self.headers.get("Host") or "").lower()
@@ -505,7 +515,14 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                 return path
         raise TriageError(f"{label} 不在允许的根目录内：{raw}", code="path_not_allowed", status=403)
 
-    def _validate_collect_report(self, raw: Any) -> Path:
+    def _collect_store(self, payload: dict[str, Any]) -> TriageStore:
+        if payload.get("to"):
+            target = self._resolve_allowed(payload.get("to"), "annotation 目录")
+            return TriageStore(target)
+        return self.server.store
+
+    def _validate_collect_report(self, raw: Any, target_store: TriageStore | None = None) -> Path:
+        target_store = target_store or self.server.store
         report = self._resolve_allowed(str(raw or ""), "报告路径")
         if not report.is_file():
             raise NotFoundError(f"找不到报告：{report}", code="missing_report")
@@ -520,7 +537,7 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
             raise TriageError("报告缺少 images 列表", code="invalid_report")
         if len(images) > MAX_REPORT_IMAGES:
             raise TriageError("报告图片条目过多（上限 20000）", code="payload_too_large", status=413)
-        images_dir = self.server.store.images_dir.resolve()
+        images_dir = target_store.images_dir.resolve()
         for image in images:
             raw_path = image.get("path") if isinstance(image, dict) else None
             if not raw_path:
@@ -528,7 +545,7 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
             source = Path(str(raw_path)).expanduser().resolve()
             if not any(_is_within(source, root) for root in self.server.allow_roots):
                 raise TriageError(f"候选源文件不在允许的根目录内：{raw_path}", code="path_not_allowed", status=403)
-            if self.server.store.frozen and _is_within(source, images_dir):
+            if target_store.frozen and _is_within(source, images_dir):
                 raise TriageError(f"候选源不能来自冻结图片目录：{raw_path}", code="path_not_allowed", status=403)
             if source.exists() and not source.is_file():
                 raise TriageError(f"候选源不是普通文件：{raw_path}", code="invalid_path")
@@ -547,19 +564,19 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
             return
         path = parsed.path
         try:
+            if path in ("/", "/app") and self._bootstrap_valid(query):
+                self.server.bootstrap_used = True
+                self._send(
+                    303,
+                    b"",
+                    "text/plain; charset=utf-8",
+                    extra={
+                        "Location": path,
+                        "Set-Cookie": f"sieve_session={self.server.token}; HttpOnly; SameSite=Strict; Path=/",
+                    },
+                )
+                return
             if path == "/":
-                if self._bootstrap_valid(query):
-                    self.server.bootstrap_used = True
-                    self._send(
-                        303,
-                        b"",
-                        "text/plain; charset=utf-8",
-                        extra={
-                            "Location": "/",
-                            "Set-Cookie": f"sieve_session={self.server.token}; HttpOnly; SameSite=Strict; Path=/",
-                        },
-                    )
-                    return
                 if not self._authorized():
                     self._json(401, {"ok": False, "code": "unauthorized", "message": "需要 token"})
                     return
@@ -573,6 +590,8 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                 return
             if not self._authorized():
                 self._json(401, {"ok": False, "code": "unauthorized", "message": "需要 token"})
+                return
+            if dispatch_route(WebContext(self.server, self, "GET", path, query, {}, None)):
                 return
             if path == "/api/fs/list":
                 mode = (query.get("mode") or ["dir"])[0]
@@ -702,6 +721,8 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
         try:
             payload = self._read_json()
             path = parsed.path
+            if dispatch_route(WebContext(self.server, self, "POST", path, urllib.parse.parse_qs(parsed.query), {}, payload)):
+                return
             store = self.server.store
             if path == "/api/action":
                 action = payload.get("action")
@@ -755,9 +776,10 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, "result": result})
                 return
             if path == "/api/collect/preview":
-                report = self._validate_collect_report(payload.get("report"))
+                collect_store = self._collect_store(payload)
+                report = self._validate_collect_report(payload.get("report"), collect_store)
                 result = collect_candidates(
-                    store,
+                    collect_store,
                     report,
                     count=int(payload.get("count", 30)),
                     strategy=str(payload.get("strategy", "boundary")),
@@ -772,9 +794,10 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/collect/commit":
                 if not payload.get("yes"):
                     raise TriageError("collect commit 需要 yes=true 确认", code="confirmation_required")
-                report = self._validate_collect_report(payload.get("report"))
+                collect_store = self._collect_store(payload)
+                report = self._validate_collect_report(payload.get("report"), collect_store)
                 result = collect_commit(
-                    store,
+                    collect_store,
                     report,
                     count=int(payload.get("count", 30)),
                     strategy=str(payload.get("strategy", "boundary")),
@@ -789,7 +812,8 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/collect/undo":
                 if not payload.get("yes"):
                     raise TriageError("collect undo 需要 yes=true 确认", code="confirmation_required")
-                result = collect_undo(store, str(payload.get("batch", "")), yes=True)
+                collect_store = self._collect_store(payload)
+                result = collect_undo(collect_store, str(payload.get("batch", "")), yes=True)
                 self._json(200, {"ok": True, "result": result})
                 return
             if path == "/api/jobs/scan":
@@ -799,6 +823,8 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
                         out=payload.get("out") or None,
                         config=payload.get("config") or None,
                         overwrite_out=bool(payload.get("overwrite_out")),
+                        only_failed=bool(payload.get("only_failed")),
+                        quiet=bool(payload.get("quiet")),
                     )
                 except ValueError as exc:
                     raise TriageError(f"任务参数非法：{exc}", code="invalid_request") from exc

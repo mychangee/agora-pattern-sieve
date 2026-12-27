@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="__CSRF_TOKEN__">
+  <title>pattern-sieve 工作台</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">pattern-sieve</div>
+    <nav id="nav">
+      <a href="#/scan" data-route="scan">扫描</a>
+      <a href="#/review" data-route="review">审阅与标注</a>
+      <a href="#/collect" data-route="collect">候选采集</a>
+      <a href="#/apply" data-route="apply">归档搬运</a>
+      <a href="#/models" data-route="models">模型管理</a>
+      <a href="#/prompt" data-route="prompt">提示词分析</a>
+      <a href="#/config" data-route="config">配置与关于</a>
+    </nav>
+    <div class="muted sidebar-foot">仅本机 127.0.0.1 · 原生前端</div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <strong id="page-title">工作台</strong>
+      <span id="global-status" class="muted"></span>
+      <a class="legacy-link" href="/">旧审阅工作台</a>
+    </header>
+    <div id="session-banner" class="banner" hidden>会话已失效，请重新打开终端打印的 URL。</div>
+    <main id="page" class="page"></main>
+  </div>
+</div>
+<dialog id="picker-dialog" class="picker">
+  <div class="row space-between">
+    <strong id="picker-title">选择路径</strong>
+    <select id="picker-roots"></select>
+  </div>
+  <div class="row">
+    <button type="button" id="picker-up">上一级</button>
+    <span id="picker-path" class="muted grow"></span>
+    <button type="button" id="picker-refresh">刷新</button>
+    <label class="muted"><input id="picker-hidden" type="checkbox"> 隐藏文件</label>
+  </div>
+  <div class="row">
+    <input id="picker-jump" class="grow" placeholder="粘贴路径后回车前往">
+    <button type="button" id="picker-go">前往</button>
+  </div>
+  <div id="picker-error" class="error"></div>
+  <div id="picker-list" class="picker-list"></div>
+  <div class="row" id="picker-new-row" hidden>
+    <input id="picker-new-name" placeholder="新建子目录名（单个路径段）">
+  </div>
+  <div class="row end">
+    <button type="button" id="picker-choose-dir" class="primary">选择当前目录</button>
+    <button type="button" id="picker-choose-file" class="primary" hidden>选择此文件</button>
+    <button type="button" id="picker-cancel">取消</button>
+  </div>
+</dialog>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>
