@@ -763,7 +763,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 2. 前端字段注册表、单个弹窗组件、接入四个输入框，`node --check`。
 3. README / AGENTS / 计划补充，跑默认与 ml 测试，提交。
 
-## T13：CLI 全功能 UI 覆盖（待实现，约 5 到 6 天，T13a/T13b 分阶段可停点）
+## T13：CLI 全功能 UI 覆盖（待实现，约 5.5 到 6.5 天，T13a/T13b 分阶段可停点）
 
 **目标**：做到“CLI 有的，UI 都能做”，CLI 与 UI 共用 service 层、参数 schema、默认值、状态文件与安全策略；不新增 CLI 之外能力，不维护两套业务逻辑。`serve` 启动参数（`--labels / --port / --allow-root / --thumb-cache-max-mb`）是唯一明确例外。**非目标**：远程 SD、云鉴权、多用户、CDN、前端构建链、像素级视觉复刻。
 
@@ -789,7 +789,8 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 **服务层与单源参数 schema**：
 
 - 拆分为 `service_common.py`（错误、退出码映射、请求校验工具）+ `service_scan.py`、`service_apply.py`、`service_models.py`、`service_prompt.py`、`service_triage.py`，避免 `services.py` 变成新的上帝模块；业务复用现有模块（`pipeline`、`mover`、`models`、`prompt_analysis`、`prompt_variants`、`triage`）。
-- 请求 dataclass 字段携带元数据（`help`、CLI 参数名、API 字段名、默认值、`advanced`、`danger`/`confirm`）；`ui_coverage.py` 从 Click/Typer 命令树 + 请求 dataclass 注册表自动推导覆盖矩阵，不再手工维护第三份完整清单。CLI adapter 映射 Typer 参数到 dataclass 字段，映射缺口由测试发现。
+- 请求 dataclass 字段携带元数据（`help`、CLI 参数名、API 字段名、默认值、`advanced`、`danger`/`confirm`）；`ui_coverage.py` 从 Click/Typer 命令树 + `COMMAND_SPECS` 注册表自动推导覆盖矩阵，不再手工维护第三份完整清单。CLI adapter 映射 Typer 参数到 dataclass 字段，映射缺口由测试发现。
+- **标准控件由 schema 生成**：普通输入框/数字/checkbox/select/textarea 从 `COMMAND_SPECS` 自动渲染（label/type/default/help/advanced），只有路径选择、多文件列表、冲突卡片、大图等特殊控件手写组件；手写组件必须声明 `data-cli-option` 并过行为测试。路径选择器按字段配置支持新建子目录（scan-out、apply dest、prompt out 等），不是只给 scan-out 特判。
 - **单一命令注册表 `COMMAND_SPECS`**：每个命令的选项名、默认值、service 字段、API 字段、help、advanced/danger 标记都在 spec 中定义；Typer 命令装饰器/adapter、请求 dataclass、覆盖矩阵尽量由 spec 生成或核验，减少手写映射漂移。
 - 覆盖矩阵测试分两层：
   - 存在性：`typer.main.get_command(app)` 命令/选项集合必须能映射到 `COMMAND_SPECS`、service 字段与 UI 控件标记；只忽略 `--help` 通用选项，`serve` 启动参数列入固定例外表；矩阵条目的 `behavior_note` 可记录 CLI/UI 明确差异。
@@ -804,7 +805,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - **操作审计**：同步写操作（apply/collect/models verify/fetch/prompt、T12 工具）追加精简 `meta/operations.jsonl`（ts、kind、params 摘要、exit_code、artifact ids，不含 token/敏感内容，最多保留最近 500 条），用于排障；CLI 默认不写新审计文件（server 上下文 `register_operations=True`），保持 CLI 行为不变。
 - **幂等 key**：由 `kind + 规范化后的完整请求参数 + 相关配置文件内容 sha256（如 config）+ 解析后的路径` 组成；同样参数 queued/running 返回原 job，但参数或 config 文件内容变化必须新建 job，不能误用旧任务。`params` 不存 token/敏感值。
 - **操作锁**：新增 workspace 操作锁（flock/fcntl 共享/独占，锁文件固定在 workspace `meta/.triage-op.lock`，不在冻结根外写隐藏文件）。scan 对扫描源持共享锁；apply、collect、triage 写操作、导入、迁移、验证集导出、artifact 写入对目标 workspace 持独占锁；CLI 直接调用 service 也必须获取同一把锁。锁获取顺序固定 `操作锁 -> TriageStore.lock`，避免死锁；短操作非阻塞，冲突返回 409 `workspace_busy`，长任务排队或明确拒绝并提示。job 开始前重新校验路径/文件存在；结束后释放锁。取消/失败留下部分产物时 job 结果/artifact 记录 `partial=true` 与 `artifacts[]`，不把成功摘要混入失败结果；UI 明确显示部分成功/可下载的部分产物。
-- **ArtifactRegistry 持久化与 CLI 副作用**：`meta/artifacts.json`（根按 served root meta；属性：id、path 绝对 resolved、kind、job_id/command、name、size、sha256、created_at、status、partial）只在 server/UI/service `register_artifacts=True` 时登记；CLI 默认 `register_artifacts=False`，不产生额外 registry 写，保持 CLI 行为与测试不变。登记同步命令产物（apply mapping.tsv、collect report subset、prompt-report JSON/TSV/MD、variants 的 manifest/README/TSV/commands/每个 prompt 文件、compare 三件套、export-validation manifest/labels/README/index）。下载接口 `GET /api/artifacts/<artifact_id>/<name>` 只按注册表查找并验证 `realpath` 仍在 allow-root、文件 sha/size 未变化；嵌套 name 只作为登记显示名，不接受调用方路径；产物缺失或变化返回 410 `artifact_missing`。保留策略按 job 保留最近 50 个任务的全部 artifacts，同时全局最多 500 条登记，超出只清理旧登记元数据、不删除文件；同一路径被覆盖后旧 artifact 因 sha 不符返回 410。下载响应强制 `Content-Disposition: attachment`（HTML 产物不得同源内联执行，必要时加 sandbox CSP），响应头 `nosniff`。同步命令结果返回 `artifacts` 列表而不是裸路径。
+- **ArtifactRegistry 持久化与 CLI 副作用**：`meta/artifacts.json`（含 `schema_version`；属性：id、path 绝对 resolved、kind、job_id/command、name、size、sha256、created_at、status、partial）只在 server/UI/service `register_artifacts=True` 时登记；CLI 默认 `register_artifacts=False`，不产生额外 registry 写，保持 CLI 行为与测试不变。旧/损坏/半写 registry 文件容错为忽略损坏项并重写，写入原子替换；测试并发写与重启恢复。登记同步命令产物（apply mapping.tsv、collect report subset、prompt-report JSON/TSV/MD、variants 的 manifest/README/TSV/commands/每个 prompt 文件、compare 三件套、export-validation manifest/labels/README/index）。下载接口 `GET /api/artifacts/<artifact_id>/<name>` 只按注册表查找并验证 `realpath` 仍在 allow-root、文件 sha/size 未变化；嵌套 name 只作为登记显示名，不接受调用方路径；产物缺失或变化返回 410 `artifact_missing`。保留策略按 job 保留最近 50 个任务的全部 artifacts，同时全局最多 500 条登记，超出只清理旧登记元数据、不删除文件；同一路径被覆盖后旧 artifact 因 sha 不符返回 410。下载响应强制 `Content-Disposition: attachment`（HTML 产物不得同源内联执行，必要时加 sandbox CSP），响应头 `nosniff`。同步命令结果返回 `artifacts` 列表而不是裸路径。
 - **统一错误目录 `errors.py`**：每个错误定义 `code / http_status / exit_code / message`，service/route/CLI/job 只引用目录，不散落魔法状态码；`field_errors` 结构 `{field: [message,...]}` 供 UI 精确展示。统一错误响应 `{ok:false, code, message, details?, field_errors?}`；HTTP 状态与 CLI 退出码由目录映射（参数 400/2，越权 403/2，冲突或缺少 confirm 409/2，不存在 404/2，过大 413/2；模型 verify 失败保留 CLI 非零码）；service 返回 `exit_code`。
 - **路由元数据与自动安全测试**：`web/routes_*.py` 注册路由时声明 `auth / csrf / dangerous / path_fields / body_limit / confirm_field`。测试遍历所有路由自动验证：未认证 401、Host/Origin 错误 403、缺 CSRF 403、危险动作缺 confirm 409、所有声明路径字段越界/符号链接逃逸 403、超大 body 413；新增路由不愿声明元数据即测试失败。
 - 路由：
@@ -831,7 +832,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 **逐页面契约**：
 
 1. **扫描**：root 目录、out 目录（可新建子目录）、config 文件、配置预览/校验（只读，合并配置与 hash）、`--only-failed`、`--quiet`、启动/取消；job 进度、完成统计与 report 四件套 artifact 下载；默认值与 CLI 一致。
-2. **审阅与标注**：保留 T12 工作台全部功能；补齐导出标签 `-o/--bom`、`import-labels`、旧桶/报告导入（dry-run + `--yes`）、三桶 move 表单（`--with-label/--revision`）、`migrate-annotation`、`export-validation`（先预览再确认）、`verify-validation`、`undo --action`（数据来自 `/api/actions`）；冲突页显式映射 `--show-ignored/--resolve/--resolution/--revision`。**workdir/root 语义**：UI 服务固定 served root；导入/移动/标签导入表单的 root/workdir 默认且推荐 served root，若填写其它 allow-root 目录，页面明确提示“操作作用于其他目录，当前工作台不切换，结果需用 CLI/重新 serve 查看”，不提供运行时切换 served root。冻结规则/备份/If-Match 不变。
+2. **审阅与标注**：保留 T12 工作台全部功能；补齐导出标签 `-o/--bom`、`import-labels`、旧桶/报告导入（dry-run + `--yes`）、三桶 move 表单（`--with-label/--revision`）、`migrate-annotation`、`export-validation`（先预览再确认）、`verify-validation`、`undo --action`（数据来自 `/api/actions`）；冲突页显式映射 `--show-ignored/--resolve/--resolution/--revision`。**workdir/root 语义**：T13 UI 的 triage 工具默认且只允许操作当前 served root；`--workdir/root` 在 UI 显示为只读 served root（矩阵 `behavior_note=ui_uses_served_root`），任意目录的导入/移动/标签导入仍由 CLI 完成；不提供运行时切换 served root，也不显示其他目录的误导性表单。冻结规则/备份/If-Match 不变。
 3. **候选采集**：现有预览/确认/撤销 + 高级选项 `to/max-per-prompt/min-per-verdict/max-bytes/strategy/count/seed`；确认显示选中数、总字节、目标与冻结状态。
 4. **归档搬运**：report、dest（可新建子目录）、verdict；dry-run 预览表；commit 二次确认显示数量/目标/哈希摘要并回传 `plan_hash`；成功显示统计 + `mapping.tsv` artifact；不删除、不覆盖同名、SHA 失败整批拒绝。
 5. **模型管理**：状态表（model/status/size/path/error，覆盖 ok/cached/missing/bad/bundled/missing_extra）；`--only`/`--model-dir` 过滤；verify 同步结果与退出码；fetch 表单 `only/mirror/model_dir/force/quiet`，显式确认（force 额外确认）后 job，显示进度与结果；页面加载不自动下载。
@@ -845,16 +846,16 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 1. **阶段 T13a-1 基础（约 2 天）**：`test_cli_compat.py` 基线 + `test_t12_api_contract.py` 快照；拆 service 模块、CLI 改调 service；`COMMAND_SPECS` + 矩阵存在性/行为性测试；workspace 操作锁、ArtifactRegistry（CLI 默认不登记）、job 通用化与 `fetch_models should_cancel` 本地 HTTP 测试；路由注册表/中间件。现有 136 默认 + 8 ml 与 T12 测试不变。
 2. **阶段 T13a-2 静态壳与基础页面（约 1.5 到 2 天）**：`static/` 文件、`/app` 壳与 hash 路由、侧栏、API helper、artifact/job 组件；about/config preview、scan 完整页、apply 页、models 页；旧 T12 `/` 页面与 `/app` 并存并互相链接；静态安全/缓存头；对应 API/service 测试与静态 JS `node --check`。提交分 API 与页面。
 3. **阶段 T13b 提示词与 T12 工具（约 1 到 1.5 天）**：prompt 三面板、T12 缺失表单、collect 高级参数、配置/关于/任务历史；T12 工作台逐组件迁入静态模块并通过旧 API 契约/既有测试；决定是否将 `/` 切到新壳并保留 `/legacy` 一版；HTTP/UI 测试。
-4. **阶段 T13c 验收（约 0.5 到 1 天）**：覆盖矩阵文档生成、README/AGENTS/计划更新、**必跑**共享 Playwright headless smoke：每个页面加载、关键非默认提交、错误提示、确认弹窗、job 进度/刷新恢复/取消、artifact 下载（含 HTML attachment）、T12 旧/新工作台回归、键盘 Tab/Enter/Escape 与 dialog 焦点恢复；夹具用临时合成 workspace + 本地假模型目录/本地 HTTP mirror，零外网请求；截图/结果写 `.omo/evidence/t13-live-*`；仅环境确实缺浏览器时记录跳过原因，不伪造。
+4. **阶段 T13c 验收（约 0.5 到 1 天）**：覆盖矩阵文档生成、README/AGENTS/计划更新、**必跑**共享 Playwright headless smoke：每个页面加载、关键非默认提交、错误提示、确认弹窗、job 进度/刷新恢复/取消、artifact 下载（含 HTML attachment）、T12 旧/新工作台回归、键盘 Tab/Enter/Escape 与 dialog 焦点恢复、恶意字符串 XSS 样本渲染安全、1024/1280 宽度关键控件可见；夹具用临时合成 workspace + 本地假模型目录/本地 HTTP mirror，零外网请求；截图/结果写 `.omo/evidence/t13-live-*`；仅环境确实缺浏览器时记录跳过原因，不伪造。
 
 **验收门槛**：
 
 - **G1 单源覆盖**：`COMMAND_SPECS` 驱动 CLI/service/API/UI 映射；自动测试证明所有 CLI 命令/选项（除 serve 启动参数）都有 UI 控件；Typer/COMMAND_SPECS/dataclass 默认值一致；每个选项至少一个非默认行为测试；矩阵文档从 spec 生成。
 - **G2 共享与兼容**：CLI 与 UI 调同一 service；`test_cli_compat.py` 逐命令 help/默认值/输出关键字/退出码与重构前一致；`test_t12_api_contract.py` 现有 T12 API 响应契约不变，现有 T12 测试通过；`--print-config` UI/CLI 差异有明确 behavior_note；无重复业务逻辑。
 - **G3 页面与浏览器**：7 个侧栏页面可用，刷新保持当前页；T12 旧/新工作台回归通过；静态 JS 全部 `node --check`；Playwright headless smoke 通过（含键盘/焦点、HTML artifact attachment、零外网请求）或记录环境跳过；危险动作服务端强制确认（绕过 UI 请求也 409）。
-- **G4 安全**：新路径 allow-root/符号链接校验；apply report 内源路径与冻结目录校验；artifact registry 白名单、缺失/变化 410、重启可查、HTML 仅 attachment/sandbox；workspace 锁覆盖 CLI+UI 并发；镜像 URL 校验（http/https、禁凭证、禁云元数据）；静态目录白名单/未认证不返回带 csrf 的 index；无删除、无自动下载、无远程 SD。
-- **G5 任务与结果**：scan/models-fetch/prompt-report job 进度 unit/标签、取消、幂等 key（含 config 内容 hash）、重启 interrupted、最多 50 条、partial 状态明确；本地 HTTP mirror 测试下载/进度/404/超时/哈希/取消/清理/并发/force；同步 apply/collect 保持 plan_hash/revision 事务；artifact 嵌套名称、同名、覆盖后旧 artifact 410、retention 测试。
-- **G6 测试与文档**：默认 pytest（136 + 新增）与 `-m ml`（8）通过，离线、不写真实语料、不下载真实模型；矩阵文档、README/AGENTS/计划、证据更新；T13a/T13b 可独立停点。
+- **G4 安全**：统一错误目录/路由元数据自动遍历所有路由认证/CSRF/confirm/路径/限额；新路径 allow-root/符号链接校验；apply report 内源路径与冻结目录校验；artifact registry 白名单、缺失/变化 410、重启可查、HTML 仅 attachment/sandbox；workspace 锁覆盖 CLI+UI 并发；镜像 URL 校验（http/https、禁凭证、禁云元数据）；静态目录白名单/未认证不返回带 csrf 的 index；XSS 恶意字符串测试通过；无删除、无自动下载、无远程 SD。
+- **G5 任务与结果**：scan/models-fetch/prompt-report/apply job 进度 unit/标签、取消、幂等 key（含 config 内容 hash）、重启 interrupted、最多 50 条、partial、schema_version 与旧 job 兼容；本地 HTTP mirror 测试下载/进度/404/超时/哈希/取消/清理/并发/force；collect/同步路径超时与数量上限；artifact 嵌套名称、同名、覆盖后旧 artifact 410、retention、损坏 registry 容错测试；操作审计脱敏与保留上限测试。
+- **G6 测试与文档**：默认 pytest（136 + 新增）与 `-m ml`（8）通过，离线、不写真实语料、不下载真实模型；静态 JS Node 单测与 `node --check` 全部通过；矩阵文档、README/AGENTS/计划、证据更新；T13a/T13b 可独立停点。
 
 **风险与缓解**：
 
@@ -866,6 +867,9 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - 路由膨胀：路由注册表/中间件 + 旧 API 契约快照，不在 `triage_server.py` 继续堆 if/else。
 - 浏览器不可用：共享 Playwright 已安装，默认 T13 验收必跑；只允许明确记录环境异常跳过，不伪造结果。
 - T14 边界：T14 已登记大图预览/动态筛选等体验增强，T13 不重复实现；T13 聚焦 CLI 全功能等价与稳定基础。
+- 长同步操作：apply commit 默认 job；collect 保留同步但加数量/超时限制，必要时后续 job 化，避免请求长时间挂起。
+- 前端状态与 XSS：JobStore/WorkspaceStore 统一管理，动态文本只用 textContent/esc 并有 Node 单测 + 浏览器恶意样本测试；表单错误按 `field_errors` 显示。
+- 表单漂移：标准控件由 schema 生成，手写控件必须行为测试；不允许只用存在性矩阵。
 
 **边界**：不新增 CLI 之外功能；不引入远程 SD、云端鉴权、多用户、CDN、前端构建链；不改变 T10/T11/T12 安全边界；不自动下载模型、不自动生成图片、不搬运或删除未确认文件。
 
