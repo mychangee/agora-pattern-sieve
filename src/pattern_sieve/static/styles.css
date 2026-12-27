@@ -51,3 +51,7 @@ a { color:var(--accent); }
 .field-error { color:var(--danger); font-size:12px; margin-top:2px; }
 [aria-invalid="true"] { border-color:var(--danger); outline:1px solid var(--danger); }
 
+
+.picker-list { min-height:140px; }
+#picker-hint { max-width:100%; overflow-wrap:anywhere; }
+.picker .row #picker-filter { min-width:240px; }

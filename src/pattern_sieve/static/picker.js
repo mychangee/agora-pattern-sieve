@@ -37,6 +37,21 @@ async function load(path, opts = {}) {
   }
 }
 
+function chosenDir() {
+  if (!state?.data) return "";
+  if (state.config.allowNewSubdir) {
+    const name = textValue("picker-new-name");
+    if (name) {
+      if (name.includes("/") || name.includes("\\") || name === "." || name === "..") {
+        return { error: "新建子目录名只能是单个路径段" };
+      }
+      return { path: joinPath(state.data.path, name) };
+    }
+  }
+  if (state.selected && state.selected.type === "dir") return { path: state.selected.path };
+  return { path: state.data.path };
+}
+
 function render() {
   const data = state.data;
   if (!data) return;
@@ -63,8 +78,17 @@ function render() {
   document.getElementById("picker-up").disabled = !data.parent;
   const list = document.getElementById("picker-list");
   list.innerHTML = "";
-  if (!data.entries.length) list.append(el("div", { class: "muted", text: "没有可选项" }));
-  for (const entry of data.entries) {
+  const filterInput = document.getElementById("picker-filter");
+  const keyword = (filterInput ? filterInput.value : "").trim().toLowerCase();
+  const visible = data.entries
+    .filter((entry) => !keyword || String(entry.name || "").toLowerCase().includes(keyword))
+    .slice()
+    .sort((left, right) => {
+      if (left.type !== right.type) return left.type === "dir" ? -1 : 1;
+      return String(left.name || "").localeCompare(String(right.name || ""), "zh-CN");
+    });
+  if (!visible.length) list.append(el("div", { class: "muted", text: keyword ? "没有匹配的名称" : "没有可选项" }));
+  for (const entry of visible) {
     const row = el("button", { type: "button", class: `picker-entry${state.selected?.path === entry.path ? " selected" : ""}`, text: `${entry.type === "dir" ? "📁 " : "📄 "}${entry.name}` });
     row.onclick = () => { state.selected = entry; render(); };
     row.ondblclick = () => {
@@ -78,9 +102,25 @@ function render() {
   document.getElementById("picker-choose-file").hidden = isDir;
   document.getElementById("picker-choose-file").disabled = !(state.selected && state.selected.type === "file");
   document.getElementById("picker-new-row").hidden = !state.config.allowNewSubdir;
-  document.getElementById("picker-hint").textContent = state.config.allowNewSubdir
-    ? "可选已有目录或填新子目录名；非空目录提交时会要求确认"
-    : (isDir ? "只能选择允许根目录内的目录" : "只能选择允许根目录内的文件");
+  const chosen = chosenDir();
+  const chooseDirButton = document.getElementById("picker-choose-dir");
+  if (chosen.error) {
+    chooseDirButton.textContent = "选择当前目录";
+  } else if (isDir && chosen.path && chosen.path !== data.path) {
+    chooseDirButton.textContent = state.config.allowNewSubdir && !(state.selected && state.selected.type === "dir") ? "新建并选择" : "选择此目录";
+  } else {
+    chooseDirButton.textContent = "选择当前目录";
+  }
+  if (chosen.error) {
+    document.getElementById("picker-hint").textContent = chosen.error;
+  } else if (isDir && chosen.path) {
+    document.getElementById("picker-hint").textContent = `将选择：${chosen.path}`;
+  } else {
+    document.getElementById("picker-hint").textContent = state.config.allowNewSubdir
+      ? "可选已有目录或填新子目录名；非空目录提交时会要求确认"
+      : (isDir ? "只能选择允许根目录内的目录" : "只能选择允许根目录内的文件");
+  }
+  chooseDirButton.disabled = !!chosen.error;
 }
 
 function chooseFile() {
@@ -103,6 +143,7 @@ export async function openPicker(field, config = {}, onPick = null) {
   document.getElementById("picker-hidden").checked = false;
   document.getElementById("picker-jump").value = "";
   document.getElementById("picker-new-name").value = "";
+  document.getElementById("picker-filter").value = "";
   document.getElementById("picker-list").innerHTML = "";
   document.getElementById("picker-title").textContent = config.title || (config.mode === "file" ? "选择文件" : "选择目录");
   document.getElementById("picker-choose-dir").textContent = config.allowNewSubdir ? "选择当前目录 / 新建" : "选择当前目录";
@@ -132,22 +173,18 @@ export function initPicker() {
   document.getElementById("picker-refresh").onclick = () => { if (state?.data) load(state.data.path).catch(() => {}); };
   document.getElementById("picker-hidden").onchange = () => { if (state?.data) load(state.data.path).catch(() => {}); };
   document.getElementById("picker-go").onclick = () => { const value = textValue("picker-jump"); if (value) load(value).catch(() => {}); };
+  document.getElementById("picker-filter").oninput = () => { if (state) render(); };
+  document.getElementById("picker-new-name").oninput = () => { if (state) render(); };
   document.getElementById("picker-jump").onkeydown = (event) => { if (event.key === "Enter") { event.preventDefault(); const value = textValue("picker-jump"); if (value) load(value).catch(() => {}); } };
   document.getElementById("picker-roots").onchange = (event) => { if (state && event.target.value) load(event.target.value).catch(() => {}); };
   document.getElementById("picker-choose-dir").onclick = () => {
     if (!state?.data) return;
-    let value = state.data.path;
-    if (state.config.allowNewSubdir) {
-      const name = textValue("picker-new-name");
-      if (name) {
-        if (name.includes("/") || name.includes("\\") || name === "." || name === "..") {
-          document.getElementById("picker-error").textContent = "新建子目录名只能是单个路径段";
-          return;
-        }
-        value = joinPath(value, name);
-      }
+    const chosen = chosenDir();
+    if (chosen.error) {
+      document.getElementById("picker-error").textContent = chosen.error;
+      return;
     }
-    state.onPick(value);
+    state.onPick(chosen.path);
     close();
   };
   document.getElementById("picker-choose-file").onclick = chooseFile;
