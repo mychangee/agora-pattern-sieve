@@ -123,6 +123,12 @@ def main() -> int:
                 path = EVIDENCE / f"t13-live-{route}.png"
                 page.screenshot(path=str(path))
                 shots.append(path.name)
+            # static /review legacy workbench (iframe target)
+            page.goto(f"http://127.0.0.1:{port}/review", wait_until="domcontentloaded")
+            expect(page.locator("#items .card").first).to_be_visible(timeout=10000)
+            path = EVIDENCE / "t13-live-workbench.png"
+            page.screenshot(path=str(path))
+            shots.append(path.name)
             # config preview on scan page
             page.goto(f"http://127.0.0.1:{port}/app#/scan", wait_until="domcontentloaded")
             page.locator("#scan-config-text").fill("[semantic]\nenabled = true\n")
@@ -165,7 +171,7 @@ def main() -> int:
         "page_errors": errors,
         "console_errors": console_errors,
         "screenshots": shots,
-        "checks": ["7 pages load", "scan config preview", "models list missing", "apply preview+commit", "prompt compare"],
+        "checks": ["7 pages load", "static /review workbench", "scan config preview", "models list missing", "apply preview+commit", "prompt compare"],
     }
     (EVIDENCE / "t13-live-results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     lines = [

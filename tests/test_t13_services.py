@@ -267,3 +267,93 @@ def test_prompt_services_and_artifact_registration(tmp_path: Path):
     assert cmp["exit_code"] == 0 and len(cmp["artifacts"]) == 3
     with pytest.raises(ServiceError):
         run_compare(CompareRequest(before=report, after=tmp_path / "missing.json", out=tmp_path / "cmp2"), allow_roots=[tmp_path])
+
+
+def test_operation_log_redaction_rotation_and_artifact_lock(tmp_path: Path):
+    from pattern_sieve.workspace import record_operation
+
+    root = tmp_path / "ws"
+    record_operation(root, "one", {"token": "secret-token", "config_text": "enabled=true", "path": "/tmp/a"}, exit_code=0, max_entries=2)
+    record_operation(root, "two", {"mirror": "https://example.com"}, exit_code=1, max_entries=2)
+    record_operation(root, "three", {"note": "x"}, exit_code=0, max_entries=2)
+    lines = [json.loads(line) for line in (root / "meta" / "operations.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(lines) == 2
+    assert lines[-1]["kind"] == "three"
+    assert lines[0]["kind"] == "two"
+    assert "secret-token" not in (root / "meta" / "operations.jsonl").read_text(encoding="utf-8")
+    # concurrent append stays valid JSONL
+    import concurrent.futures
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda i: record_operation(root, f"t{i}", {"i": i}, max_entries=500), range(20)))
+    data = (root / "meta" / "operations.jsonl").read_text(encoding="utf-8").splitlines()
+    assert all(json.loads(line)["kind"] for line in data)
+
+
+def test_service_triage_uses_operation_lock(tmp_path: Path):
+    from pattern_sieve.service_triage import TriageMoveRequest, move_service
+
+    root = tmp_path / "triage"
+    for bucket in ("keep", "review", "reject"):
+        (root / bucket).mkdir(parents=True)
+    fx.save_png(fx.solid(), root / "review" / "a.png")
+    import hashlib
+
+    sha = hashlib.sha256((root / "review" / "a.png").read_bytes()).hexdigest()
+    (root / "labels.tsv").write_text(
+        "filename\tlabel\tnote\tsource\tlocation\tsplit\tsieve_verdict\tsha256\n"
+        f"a.png\t\t\tsrc\treview/a.png\twork\treview\t{sha}\n",
+        encoding="utf-8",
+    )
+    with OperationLock(root, mode="exclusive", blocking=False):
+        with pytest.raises(ServiceError) as info:
+            move_service(root, TriageMoveRequest(to="reject", filenames=["a.png"], yes=False), allow_roots=[tmp_path])
+        assert info.value.code == "workspace_busy"
+    result = move_service(root, TriageMoveRequest(to="reject", filenames=["a.png"], yes=True), allow_roots=[tmp_path])
+    assert result["exit_code"] == 0 and (root / "reject" / "a.png").is_file()
+
+
+def test_model_status_cache_and_verify_fresh(tmp_path: Path, monkeypatch):
+    from pattern_sieve import models as models_mod
+
+    path = tmp_path / "fake.bin"
+    path.write_bytes(b"abc")
+    calls = {"n": 0}
+    original = models_mod.sha256_file
+
+    def counting(target):
+        calls["n"] += 1
+        return original(target)
+
+    models_mod._STATUS_SHA_CACHE.clear()
+    monkeypatch.setattr(models_mod, "sha256_file", counting)
+    first = models_mod.cached_sha256(path)
+    second = models_mod.cached_sha256(path)
+    assert first == second and calls["n"] == 1
+    models_mod.cached_sha256(path, fresh=True)
+    assert calls["n"] == 2
+    path.write_bytes(b"abcd")
+    stat = path.stat()
+    import os
+
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    third = models_mod.cached_sha256(path)
+    assert third != first and calls["n"] == 3
+
+
+def test_request_limits(tmp_path: Path):
+    with pytest.raises(ServiceError) as info:
+        scan_config_preview(config_text="x" * 200_001, allow_roots=[tmp_path])
+    assert info.value.code == "payload_too_large" and info.value.http_status == 413
+    with pytest.raises(ServiceError) as info:
+        run_prompt_report(
+            PromptReportRequest(reports=[tmp_path / f"r{i}.json" for i in range(101)], labels=tmp_path / "labels.tsv", out=tmp_path / "out"),
+            allow_roots=[tmp_path],
+        )
+    assert info.value.code == "payload_too_large"
+    with pytest.raises(ServiceError) as info:
+        run_prompt_variants(
+            PromptVariantsRequest(prompt_report=tmp_path / "report.json", out=tmp_path / "v", base_prompt="x" * 20001),
+            allow_roots=[tmp_path],
+        )
+    assert info.value.code == "payload_too_large"

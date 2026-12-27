@@ -88,11 +88,19 @@ def test_app_shell_static_bootstrap_and_auth(tmp_path: Path):
         status, raw, headers = req(server, "GET", "/app", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 200
         assert b'name="csrf-token"' in raw and b'/static/app.js' in raw
-        assert "script-src 'self'" in headers["content-security-policy"]
-        assert "unsafe-inline" not in headers["content-security-policy"].split("script-src")[1]
+        csp = headers["content-security-policy"]
+        assert "script-src 'self'" in csp and "style-src 'self'" in csp
+        assert "unsafe-inline" not in csp
         status, raw, headers = req(server, "GET", "/static/app.js", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 200 and b"registerRoute" in raw
         assert headers["content-type"].startswith("text/javascript")
+        status, raw, headers = req(server, "GET", "/review", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 200 and b'name="csrf-token"' in raw and b'/static/workbench.js' in raw
+        assert b"<script>" not in raw
+        assert "script-src 'self'" in headers["content-security-policy"]
+        assert "frame-ancestors 'self'" in headers["content-security-policy"]
+        status, raw, _ = req(server, "GET", "/static/workbench.js", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 200 and b"function loadItems" in raw
         status, _, _ = req(server, "GET", "/static/app.js", auth=False)
         assert status == 401
         status, _, _ = req(server, "GET", "/static/..%2F..%2F__init__.py")
@@ -113,7 +121,7 @@ def test_about_config_preview_models_and_actions(tmp_path: Path):
         about = json.loads(raw)
         assert status == 200 and about["ok"] is True
         assert about["version"] and about["config_hash"] and about["allowed_roots"]
-        assert isinstance(about["schemas"], list) and any(item["command"] == "scan" for item in about["schemas"])
+        assert isinstance(about["commands"], list) and any(item["command"] == "scan" for item in about["commands"])
         status, raw, _ = req(server, "POST", "/api/config/preview", {"config_text": "[semantic]\nenabled = true\n"})
         payload = json.loads(raw)
         assert status == 200 and payload["config_hash"] and payload["config"]["semantic"]["enabled"] is True
@@ -283,5 +291,57 @@ def test_route_metadata_auth_csrf_and_dangerous_confirm(tmp_path: Path):
                 if entry.confirm_field:
                     status, raw, _ = req(server, "POST", path, body={})
                     assert status == 409 and json.loads(raw)["code"] == "confirmation_required", f"{entry.method} {entry.pattern} confirm"
+    finally:
+        stop_server(server, thread)
+
+
+def test_apply_job_api_and_operations_log(tmp_path: Path):
+    root, _ = make_annotation(tmp_path)
+    src = tmp_path / "apply-src"
+    src.mkdir()
+    images = []
+    for index, verdict in enumerate(["reject", "review"]):
+        path = src / f"move-{index}.png"
+        fx.save_png(fx.solid(color=(30 + index * 40, 60, 90), size=(64, 64)), path)
+        images.append(
+            {
+                "path": str(path),
+                "rel_path": path.name,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "verdict": verdict,
+                "meta": {},
+                "results": [],
+            }
+        )
+    report = tmp_path / "apply-report.json"
+    report.write_text(json.dumps({"schema_version": 1, "images": images}), encoding="utf-8")
+    dest = tmp_path / "dest-job"
+    server, thread = start_server(root, [tmp_path])
+    try:
+        status, raw, _ = req(server, "POST", "/api/apply/preview", {"report": str(report), "dest": str(dest), "verdict": "both"})
+        preview = json.loads(raw)
+        status, raw, _ = req(
+            server,
+            "POST",
+            "/api/jobs/apply",
+            {"report": str(report), "dest": str(dest), "verdict": "both", "yes": True, "plan_hash": preview["plan_hash"], "timestamp": preview["timestamp"]},
+        )
+        job = json.loads(raw)["job"]
+        assert status == 200 and job["kind"] == "apply" and job["progress_unit"] == "files"
+        deadline = time.monotonic() + 10
+        current = job
+        while time.monotonic() < deadline:
+            status, raw, _ = req(server, "GET", f"/api/jobs/{job['id']}")
+            current = json.loads(raw)["job"]
+            if current["status"] in ("done", "failed", "cancelled"):
+                break
+            time.sleep(0.02)
+        assert current["status"] == "done" and current["moved"] == 2 and current["artifacts"]
+        assert not (src / "move-0.png").exists()
+        ops = root / "meta" / "operations.jsonl"
+        assert ops.is_file()
+        entries = [json.loads(line) for line in ops.read_text(encoding="utf-8").splitlines()]
+        assert any(item["kind"] == "apply-job" for item in entries)
+        assert all("token" not in json.dumps(item["params"]) for item in entries)
     finally:
         stop_server(server, thread)

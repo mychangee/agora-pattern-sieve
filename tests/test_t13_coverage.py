@@ -126,3 +126,12 @@ def test_static_js_syntax_with_node():
     for path in files:
         proc = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
         assert proc.returncode == 0, f"{path}: {proc.stderr}"
+
+
+def test_static_js_helper_unit_tests_with_node():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    test_file = Path(__file__).resolve().parent / "static_js" / "t13_helpers.test.mjs"
+    proc = subprocess.run([node, "--test", str(test_file)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
