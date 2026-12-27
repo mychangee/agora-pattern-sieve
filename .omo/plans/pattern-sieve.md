@@ -10,7 +10,7 @@
 
 **Effort:** Medium（首版 9 个 todo，4 个并行波次，约 2 个工作日；二期 T10 可选 ML 维度另计约 2 天（含流水线批钩子、模型选型与资源基准）；T11 提示词闭环优化另计约 1 天，不含人工生成批次；T12 标注与审阅工作台另计约 1.5 天；T13 CLI 全功能 UI 覆盖另计约 1 到 1.5 天，需 T10/T11/T12 完成后开始）
 **Risk:** Low（只读扫描，默认 dry-run，只搬不删，阈值可配置，搬运前校验文件哈希）
-> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4、T10 与 T12（含剩余增强）已完成并验证，144 个 pytest 通过（136 默认 + 8 ml）；T12 第 7 项真实浏览器验收已完成：WSL 内共享 Playwright 1.66.1 + Chromium headless，10/10 场景通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-*.png`；T11 已实现并完成真实基线探索分析（探索性证据见 `.omo/evidence/t11-prompt-analysis.md`），仍待用户受控生成批次验证；T13（CLI 全功能 UI 覆盖）与新增 T14（质量评估/回滚/缓存等 7 项增强）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
+> 执行状态（2026-12-26）：T1 到 T9、F1 到 F4、T10 与 T12（含剩余增强）已完成并验证，144 个 pytest 通过（136 默认 + 8 ml）；T12 第 7 项真实浏览器验收已完成：WSL 内共享 Playwright 1.66.1 + Chromium headless，10/10 场景通过，证据见 `.omo/evidence/t12-live-report.md` 与 `.omo/evidence/t12-live-*.png`；T11 已实现并完成真实基线探索分析（探索性证据见 `.omo/evidence/t11-prompt-analysis.md`），仍待用户受控生成批次验证；T13 第一阶段已实现（service 拆分与 CLI 重构、错误目录、操作锁、ArtifactRegistry、通用 JobManager、路由 API、静态 `/app` 工作台 7 页面、覆盖矩阵与 HTTP 测试、Playwright smoke 通过），剩余 T13 增强待补；T14（质量评估/回滚/缓存等 7 项增强）尚未开始。T10 后续调整：美学分 `< 3.5` 直接 reject，`3.5–4.5` review。
 
 **调研证据（本次实测，详见 `.omo/evidence/baseline-survey.md`）:**
 - 语料 97 张 PNG（初始 53 张 1024×1024；2026-12-26 新增 44 张：20×768、20×512、4×1024），全部带 PNG 文本块 `prompt / seed / style / sha256 / timestamp`；3 个 `generations.log` 覆盖 97/97（初始阶段曾只有 26/53，后补齐）。
@@ -389,7 +389,7 @@ sieve apply OUT/report.json --dest DIR --verdict review --yes   # 只搬 review 
   Acceptance criteria: 默认 `python3 -m pytest` 全绿、不联网、不依赖浏览器；新增 store / collect / triage API 测试覆盖移动、整批 undo、hash drift、外部改表冲突、崩溃恢复、WAL 未完成动作重放、If-Match 409、GB18030 与 `reviwe`、重名、缺失文件、只读拒绝、collect 去重/策略/undo 隔离、分页/缩略图缓存、无删除调用；`sieve collect --dry-run` 不产生文件，`--yes` 只复制选中图并追加 split=pool 空白行/日志/report 子集，基线 161 字节与标签不变，重复 sha 不复制；`sieve triage serve` 本地 127.0.0.1 接口响应正常，缩略图按需返回，API 对 annotation 移动返回拒绝且文件 sha 不变；普通 triage 工作区从 report 导入三桶（keep/review/reject）与任意互移（如 review→reject、review→keep）、整批 undo、外部改动检测通过；CLI 与 UI 写同一份 labels.tsv/actions.jsonl/collect-log.jsonl；导出 TSV 可直接被 `sieve prompt-report` / T10 评估读取；README 与 `annotation/README.md` 更新，代码中无 unlink/rmtree/os.remove 或外部网络调用。
   QA scenarios: 只读验证集移动 API/CLI → 拒绝且 hash 不变；只改标签 → 备份+原子写成功；外部 Excel 在页面打开时改 labels.tsv → 页面提示重载且不覆盖；两批 collect 重名/重复 sha → 不覆盖不复制重复；boundary/stratified/random 预选结果可复现（固定 seed）；`collect --undo` 只把指定 batch 的副本移到 `annotation/meta/collect-undo/<batch>/` 并移除行，不删除文件，其他 batch 不受影响；从 report 导入三桶后 keep/review/reject 各自归位（--copy 不改源、--move 搬源）；review→reject、review→keep、keep→reject 互移与整批撤销；批量移动 10 张显示确认并整批撤销；扫描任务在 UI 中显示进度；千张缩略图懒加载；CLI 与 UI 交替操作状态一致。
   Commit: Y | feat(triage): add collect, local review workbench and annotation-safe label editing
-- [ ] 13. （T13，待开始）CLI 全功能 UI 覆盖：所有命令与选项在本地工作台有等价入口
+- [ ] 13. （T13，2026-12-27 基础与主要页面已实现，剩余增强待补）CLI 全功能 UI 覆盖：所有命令与选项在本地工作台有等价入口
   What to do / Must NOT do: 在 T10/T11/T12 完成后，把现有与已规划的全部 CLI 功能接入本地工作台 UI，并保持 CLI 与 UI 共用 service 层、参数校验、默认值、状态文件与安全策略。覆盖矩阵：`--version` / `--help` / 关于页显示版本、manifest 哈希、帮助与 README 链接；`scan` 全部参数（root、out、config、only_failed、quiet、print_config）与后台进度；`apply`（report、dest、verdict both/reject/review、dry-run、--yes 确认、mapping 结果）；`models list / fetch / verify`（only、mirror、model-dir、force、quiet、状态表、下载进度、校验错误、不自动下载）；T11 `prompt-report / prompt-variants / compare`（报告/标签选择、生成结果下载、变体文件、对比表、绝不远程生成）；T12 `collect / triage import-move-label-export-import-undo`（serve 本身由 CLI 启动）；`--config`、`--print-config`、config_hash 与错误中文提示。新增侧栏页面：扫描 / 审阅与标注 / 候选采集 / 归档搬运 / 模型管理 / 提示词分析 / 配置与关于。长任务（scan、fetch、apply、collect）走后端 job + 进度轮询/SSE，返回结构化结果与等价退出码。所有 CLI 选项在 UI 的“高级选项”中都可设置，不能只做子集；高风险动作（`apply --yes`、`fetch --force`、批量移动、`collect --yes`、`collect --undo`）必须确认弹窗并显示数量/目标/哈希摘要；继承 T12 的 127.0.0.1、一次性 token、Origin 与路径白名单、无 CDN/外网、只读 annotation 规则；不删除、不覆盖、不移动冻结基准。保持 CLI 行为向后兼容，不新增 CLI 之外的功能（只是把 CLI 功能搬进 UI）。Must NOT 引入远程 SD 调用、云端鉴权、前端构建链或 CDN；Must NOT 把真实语料/标注写进单元测试；Must NOT 在 UI 中省略任何 CLI 参数或隐藏高级选项；Must NOT 自动执行下载、搬运或删除。详细设计见 T13 一节。
   Parallelization: T13 在 T10/T11/T12 完成后开始 | Blocked by: T10、T11、T12 | Blocks: —
   Acceptance criteria: `python3 -m pytest` 全绿且默认不联网；CLI 选项与 UI 控件/服务 schema 的覆盖映射表完整（每个 CLI option 都有 UI 入口或明确的 serve 启动例外）；HTTP API 对 scan / apply / models list-fetch-verify / prompt-report / prompt-variants / compare / collect / triage import-move-label-export-import-undo 全部有本地服务测试；服务层与 CLI 共用同一实现（不复制逻辑）；`--version`、`--help`、`--print-config` 在 UI 中可查看；长任务可显示进度与最终结果；危险操作确认与只读拒绝测试通过；现有 CLI 命令默认行为与输出不回归。
@@ -763,9 +763,11 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 2. 前端字段注册表、单个弹窗组件、接入四个输入框，`node --check`。
 3. README / AGENTS / 计划补充，跑默认与 ml 测试，提交。
 
-## T13：CLI 全功能 UI 覆盖（待实现，约 5.5 到 6.5 天，T13a/T13b 分阶段可停点）
+## T13：CLI 全功能 UI 覆盖（2026-12-27 第一阶段已实现，约 5.5 到 6.5 天，T13a/T13b 分阶段可停点）
 
 **目标**：做到“CLI 有的，UI 都能做”，CLI 与 UI 共用 service 层、参数 schema、默认值、状态文件与安全策略；不新增 CLI 之外能力，不维护两套业务逻辑。`serve` 启动参数（`--labels / --port / --allow-root / --thumb-cache-max-mb`）是唯一明确例外。**非目标**：远程 SD、云鉴权、多用户、CDN、前端构建链、像素级视觉复刻。
+
+**实现进度（2026-12-27）**：已完成 T13a 基础与主要页面：`errors.py`、`service_*.py`、`workspace.py`（操作锁 + ArtifactRegistry）、`ui_coverage.py` + 覆盖矩阵测试、`web/` 路由注册/中间件、通用 JobManager（scan/models-fetch/prompt-report，保持旧 job 兼容）、CLI scan/apply/models/prompt 改调 service、Legacy `/` 保留与静态 `/app` 七页面（scan/review/collect/apply/models/prompt/config）、T12 缺失工具表单与 collect 高级参数、`/api/about|config/preview|scan/config-preview|models/list|verify|jobs/models-fetch|jobs/prompt-report|apply/preview|commit|prompt/*|triage/*|actions|artifacts|static`、service/API/覆盖矩阵测试与共享 Playwright smoke（7 页 + 配置预览 + 模型列表 + apply 预览/确认 + compare 通过）。剩余增强：apply commit 默认 job 化与取消/部分成功细化、T12 legacy 全面使用操作锁、collect/export-validation 等同步产物 registry 登记、operations.jsonl 审计、静态 JobStore/UIState 完整化、T13 全量行为测试与 legacy 页面迁移决策。当前默认 151 + 8 ml 测试通过。
 
 **现状与缺口（按代码实际盘点）**：
 

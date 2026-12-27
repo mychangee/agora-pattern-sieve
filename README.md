@@ -210,6 +210,15 @@ sd-portrait_zzz.png	review	待定	path/to/image.png
 
 反馈方式：把标注文件放到项目内或告知路径即可，本机读取，不上传网络。只给路径、标注分布、改动前后指标与仍然抓不到的样本，不承诺超出样本量的泛化效果。
 
+## 新工作台（T13，第一阶段）
+
+`sieve triage serve annotation` 现在会同时打印旧审阅工作台 URL 和新工作台 `/app?token=...` URL：
+
+- `/app` 侧栏页面：扫描、审阅与标注、候选采集、归档搬运、模型管理、提示词分析、配置与关于。
+- 新 API 包括 `/api/about`、`/api/config/preview`、`/api/scan/config-preview`、`/api/models/list|verify`、`/api/jobs/models-fetch`、`/api/jobs/prompt-report`、`/api/apply/preview|commit`、`/api/prompt/variants|compare`、`/api/triage/*`、`/api/actions` 与白名单 `/api/artifacts/<id>/<name>`。
+- 旧 `/` 审阅工作台保留可用；新工作台静态页与旧页并存，T13 剩余增强见计划。
+- 本阶段共有 151 默认测试 + 8 ml 测试；真实浏览器 smoke 工具在 `.omo/tools/t13_live_browser.py`，证据在 `.omo/evidence/t13-live-*`。
+
 ## 标注与审阅工作台（T12）
 
 ```bash
@@ -276,7 +285,7 @@ sieve compare before.json after.json \
 ## 测试
 
 ```bash
-python3 -m pytest            # 136 个默认测试，离线、不依赖模型
+python3 -m pytest            # 151 个默认测试，离线、不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fetch 模型）
 ```
 
@@ -286,5 +295,5 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需已 fet
 
 - 实施计划与调研证据：`.omo/plans/pattern-sieve.md`、`.omo/evidence/`
 - 标注目录与说明：`annotation/README.md`、`annotation/labels.tsv`、`annotation/docs/`
-- 提示词闭环分析（T11，已实现，待受控生成批次验证）、工作台与候选采集（T12，含剩余增强与真实浏览器验收）、CLI 全功能 UI 覆盖（T13，待开始）：见 `.omo/plans/pattern-sieve.md` 的 T11 / T12 / T13 章节；浏览器验收证据见 `.omo/evidence/t12-live-report.md`，T11 证据见 `.omo/evidence/t11-prompt-analysis.md`，复跑工具见 `.omo/tools/README.md`
+- 提示词闭环分析（T11，已实现，待受控生成批次验证）、工作台与候选采集（T12，含剩余增强与真实浏览器验收）、CLI 全功能 UI 覆盖（T13，第一阶段已实现，剩余增强待补）：见 `.omo/plans/pattern-sieve.md` 的 T11 / T12 / T13 章节；浏览器验收证据见 `.omo/evidence/t12-live-report.md`，T11 证据见 `.omo/evidence/t11-prompt-analysis.md`，复跑工具见 `.omo/tools/README.md`
 - 二期模型清单与待补验证样本：`.omo/evidence/pending-inputs.md`

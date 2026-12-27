@@ -38,8 +38,14 @@ src/pattern_sieve/
 ├── report.py            # report.json / report.tsv / 自包含 review.html
 ├── mover.py             # apply 计划、SHA-256 校验、shutil.move、mapping.tsv
 ├── triage.py            # T12：annotation 迁移/标签/三桶移动/undo/冲突/collect/import/export-validation
-├── triage_jobs.py       # T12：本地扫描 job 队列、cancel、持久化与重启 interrupted
-└── triage_server.py     # T12：本地 127.0.0.1 工作台 HTTP API + 原生 HTML/JS
+├── triage_jobs.py       # T12/T13：scan/models-fetch/prompt-report 通用 job 队列、取消、持久化、interrupted
+├── triage_server.py     # T12/T13：本地 127.0.0.1 工作台 HTTP/静态服务（旧 / + 新 /app）
+├── errors.py            # T13：统一错误目录 code/http_status/exit_code
+├── service_*.py         # T13：CLI/UI 共用 service（scan/apply/models/prompt/triage）
+├── workspace.py         # T13：workspace 操作锁 + ArtifactRegistry
+├── ui_coverage.py       # T13：CLI 选项 ↔ service/API/UI 覆盖矩阵
+├── web/                 # T13：路由注册表/中间件与各领域路由
+└── static/              # T13：/app 原生静态前端（index/css/js/pages）
 ```
 
 ## 约定
@@ -60,11 +66,11 @@ src/pattern_sieve/
 ## 测试
 
 ```bash
-python3 -m pytest            # 136 默认测试，离线不依赖模型
+python3 -m pytest            # 151 默认测试，离线不依赖模型
 python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fetch 模型）
 ```
 
-夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 144 个测试（136 默认 + 8 ml）。
+夹具在 `tests/fixtures.py`（Pillow 合成图，不依赖真实语料）。当前 159 个测试（151 默认 + 8 ml）。
 
 ## T11 约定
 
@@ -72,6 +78,13 @@ python3 -m pytest -m ml      # 8 个真实模型推理 / OCR 测试（需先 fet
 - 多 report 合并按 sha256 去重，join 优先 sha256 再 filename；sha 不一致、歧义、unmatched、no_prompt 必须列在 summary/excluded，不静默丢弃。
 - Wilson 95% CI；variants 表驱动固定五组、输出 `正向 || 反向` 与 manifest；输出目录非空默认拒绝，`--overwrite` 不删除未知文件；不自动生成图片、不调用远程 SD、不写 `annotation/`。
 - 真实数据探索证据在 `.omo/evidence/t11-prompt-analysis.md` 与 `.omo/evidence/t11-prompt-report/`；单元测试只用合成夹具。
+
+## T13 约定（第一阶段已实现）
+
+- CLI 与新 `/app` UI 共用 `service_*`；错误经 `errors.py` 映射 HTTP/退出码；新路由在 `web/routes_*.py` 注册并声明 `dangerous/confirm_field/path_fields`。
+- `workspace.py` 提供共享/独占操作锁与持久化 ArtifactRegistry；新 API 产物下载只按 registry id/name，强制 attachment，缺失/变化 410；CLI 默认不写 registry。
+- `/app` 静态前端使用原生 ES modules，`script-src 'self'`；旧 `/` 审阅页保留且旧 API 保持兼容；所有新路径走 `--allow-root`。
+- 当前 T13 剩余增强：apply commit job 化、操作锁覆盖全部 T12/collect 路径、同步产物 registry、operations 审计、静态 JobStore/UIState 完整化、更多行为矩阵与浏览器场景。
 
 ## T12 约定
 
