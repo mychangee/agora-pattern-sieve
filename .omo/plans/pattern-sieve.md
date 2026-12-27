@@ -767,11 +767,11 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 **目标**：做到“CLI 有的，UI 都能做”，CLI 与 UI 共用 service 层、参数 schema、默认值、状态文件与安全策略；不新增 CLI 之外能力，不维护两套业务逻辑。`serve` 启动参数（`--labels / --port / --allow-root / --thumb-cache-max-mb`）是唯一明确例外。**非目标**：远程 SD、云鉴权、多用户、CDN、前端构建链、像素级视觉复刻。
 
-**实现进度（2026-12-27）**：已完成 T13a 基础与主要页面：`errors.py`、`service_*.py`、`workspace.py`（操作锁 + ArtifactRegistry）、`ui_coverage.py` + 覆盖矩阵测试、`web/` 路由注册/中间件、通用 JobManager（scan/models-fetch/prompt-report，保持旧 job 兼容）、CLI scan/apply/models/prompt 改调 service、Legacy `/` 保留与静态 `/app` 七页面（scan/review/collect/apply/models/prompt/config）、T12 缺失工具表单与 collect 高级参数、`/api/about|config/preview|scan/config-preview|models/list|verify|jobs/models-fetch|jobs/prompt-report|apply/preview|commit|prompt/*|triage/*|actions|artifacts|static`、service/API/覆盖矩阵测试与共享 Playwright smoke（7 页 + 配置预览 + 模型列表 + apply 预览/确认 + compare 通过）。剩余增强：apply commit 默认 job 化与取消/部分成功细化、T12 legacy 全面使用操作锁、collect/export-validation 等同步产物 registry 登记、operations.jsonl 审计、静态 JobStore/UIState 完整化、T13 全量行为测试与 legacy 页面迁移决策。当前默认 151 + 8 ml 测试通过。
+**实现进度（2026-12-27）**：已完成 T13a 基础与主要页面：`errors.py`、`service_*.py`、`workspace.py`（操作锁 + ArtifactRegistry）、`ui_coverage.py` + 覆盖矩阵测试、`web/` 路由注册/中间件、通用 JobManager（scan/models-fetch/prompt-report，保持旧 job 兼容）、CLI scan/apply/models/prompt 改调 service、Legacy `/` 保留与静态 `/app` 七页面（scan/review/collect/apply/models/prompt/config）、T12 缺失工具表单与 collect 高级参数、`/api/about|config/preview|scan/config-preview|models/list|verify|jobs/models-fetch|jobs/prompt-report|apply/preview|commit|prompt/*|triage/*|actions|artifacts|static`、service/API/覆盖矩阵测试与共享 Playwright smoke（7 页 + 配置预览 + 模型列表 + apply 预览/确认 + compare 通过）。剩余增强：apply commit 默认 job 化与取消/部分成功细化、T12 legacy 全面使用操作锁、collect/export-validation 等同步产物 registry 登记、operations.jsonl 审计、静态 JobStore/UIState 完整化、T13 全量行为测试与 legacy 页面迁移决策。当前默认 151 + 8 ml 测试通过；T12 旧页迁移列为 R4 待做，R1 到 R3 先补行为测试、锁、apply job 与 UI 状态。
 
-### T13 剩余增强（2026-12-27 优化，约 2 到 2.5 天，可独立停点）
+### T13 剩余增强（2026-12-27 优化，约 3 到 4 天，含 R4 旧工作台迁移，可独立停点）
 
-**范围决策**：不迁移 T12 旧 `/` 审阅工作台（保留 legacy，新 `/app` 的“审阅与标注”页放工具表单并链接旧页），不新增 CLI 之外功能，不重复 T14（大图预览/动态筛选）。只补第一阶段留下的正确性、并发、产物、行为测试与浏览器验收缺口。
+**范围决策**：R1 到 R3 先保留 T12 旧 `/` 审阅工作台（新 `/app` 的“审阅与标注”页放工具表单并链接旧页），不同时维护两套 T12 功能；R4 在 R1 到 R3 稳定后一次性把 T12 工作台迁入静态模块并切换 `/`，迁移前旧页只接受安全修复、功能冻结。不新增 CLI 之外功能，不重复 T14（大图预览/动态筛选）。
 
 **R1 行为覆盖与并发锁（约 1 天）**
 
@@ -787,6 +787,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - `service_apply.execute_apply` 增加可选 `progress(done,total,label)` 与 `should_cancel()`；在移动每个文件前后检查取消；取消/失败写 `mapping.partial.tsv`，保留已完成文件并返回 `partial=true`/已完成 mapping artifact，不删除目标。
 - `JobManager` 增加 kind `apply`（`/api/jobs/apply`）：请求含 report/dest/verdict/yes/plan_hash/timestamp；服务端强制 confirm + plan_hash；进度单位 `files`；取消时停止后续文件并保留 partial 结果；旧 `/api/apply/commit` 同步端点保留用于兼容/测试，UI 改用 job 并显示进度/取消/部分成功。
 - 预览响应限制：`/api/apply/preview` 默认只返回前 200 条 moves + `truncated/total`，完整计划可下载/登记为 artifact（或明确说明总条数），避免大报告撑爆浏览器。
+- **模型列表性能**：`model_status` 当前每次对全部缓存模型文件做 SHA-256，本机实测约 10 秒；UI 打开模型页会明显阻塞。增加按 `(path, size, mtime_ns)` 的进程内/持久化校验缓存，`--verify` 仍重新计算，缓存失效或缺失时回退；模型列表首屏不阻塞其它请求，测试缓存命中与文件变化失效。
 - **ArtifactRegistry 补登记**：collect commit 的 report subset、export-validation 的 manifest/labels/README/index、export-labels 的 out 文件、prompt sync 输出（已有）统一在 server 上下文登记；仍遵守 CLI 默认不写 registry、缺失/变化 410、attachment 下载。
 - **操作审计**：server 上下文同步写操作追加 `meta/operations.jsonl`（ts/kind/params 摘要/exit_code/artifact_ids，脱敏，最多 500 条）；CLI 默认不写；测试脱敏、轮转、并发追加不撕裂。
 - 请求上限/缓存：`/api/about` schema 只读缓存；jobs/artifacts 列表上限；artifact registry 并发写/损坏容错补测；config preview 不写文件测试。
@@ -799,6 +800,14 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - 扩展 `.omo/tools/t13_live_browser.py`：真实 headless 场景覆盖 scan job 完整运行+报告 artifact 下载、apply job/同步预览+确认/取消或 partial、models list/verify（空目录）与本地 HTTP mirror 成功/失败/force 确认（不联网外网）、prompt-report job/variants/compare artifact 下载、triage 工具表单（export/verify/migrate/undo 选择）、XSS 恶意字符串渲染安全、artifact 410、1024 宽度关键控件、Tab/Escape 焦点；截图/结果更新 `.omo/evidence/t13-live-*`；仅缺浏览器记录跳过。
 - 文档更新 README/AGENTS/计划，记录 T13 剩余项完成状态。
 
+**R4：迁移 T12 旧审阅工作台（约 1 到 1.5 天，必须在 R1 到 R3 后执行）**
+
+- **前置**：先补 `tests/test_t12_api_contract.py`（现有 `/api/state|items|action|undo|conflicts*|collect/*|fs/list|jobs/scan` 响应键/状态码/错误 code 归一化快照）并确认 T12 浏览器 10 场景在旧 `/` 全部通过；迁移期间旧页功能冻结，仅允许安全修复。
+- **静态化**：把 `_html_page` 的 HTML 结构/CSS/JS 拆为 `static/styles.css`、`static/pages/review-workbench.js`（或更细的 `workbench-*.js` 模块），移除内联 script 与 `nonce` 依赖，从 `<meta name="csrf-token">` 读取 token；CSP 改为 `script-src 'self'`，旧内联页暂留 `/`。
+- **挂载与导航**：`/app#/review` 挂载完整 T12 工作台（筛选/搜索/分页、卡片、批量选择/Shift/全选、单张 G/B/U、备注、模式切换、三桶移动、整批 undo、键盘 G/B/U/Z、冲突解决/忽略、导出 labels、collect 预览/确认/撤销、scan job、路径选择、只读拒绝），与 `/app#/collect` 等新页面共用组件但不再复制业务逻辑；API 不变。
+- **切换与清理**：`/app#/review` 回归通过后把 `/` 切到新壳（或 302 到 `/app#/review`），保留 `/legacy` 一版用于回退；更新 `t12_live_browser.py` 指向新路由并保留 `/legacy` 回归可选；确认无回归后删除 `triage_server._html_page` 内联实现及重复 CSS/JS，更新受影响的 T12 测试。
+- **验收**：T12 API 快照、现有默认 + ml 测试、T12 10 场景真实浏览器回归在新路由全部通过（截图 `.omo/evidence/t12-live-*` 更新）；`/app` 七页面回归与 T13 smoke 通过；无 inline script、无 pageerror/console error、零外网；旧 `/legacy` 回退可用一版。未通过前不切换 `/`。
+
 **剩余验收门槛**：
 
 - **RG1**：行为覆盖测试逐选项通过；CLI compat 快照通过；path metadata 自动测试覆盖所有声明路径；请求上限测试通过；默认值一致。
@@ -807,8 +816,9 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - **RG4**：指定同步产物均入 registry，缺失/变化 410、重启可查、下载 attachment；operations.jsonl 脱敏/上限/CLI 不写；请求大小上限 413/400。
 - **RG5**：UIState/dirty/409/401/JobTracker 行为通过 Node 单测与 Playwright smoke；7 页面回归与新增场景无 pageerror/console error、零外网；T12 legacy 回归不变。
 - **RG6**：默认 pytest（151 + 新增）与 `-m ml`（8）通过，离线、不写真实语料/不下载真实模型；文档/证据更新；每阶段可独立提交与停止。
+- **RG7（R4）**：T12 API 契约快照通过；T12 旧 10 场景在新 `/app#/review` 全部通过（截图/结果更新）；`/` 切换后 `/legacy` 可回退一版；`_html_page` 内联实现删除且无重复业务逻辑；新壳 CSP 无 inline script。
 
-**非目标**：不做 T12 旧页迁移、不做 T14 大图/动态筛选、不新增 CLI 功能、不引入远程 SD/云鉴权/多用户/CDN/前端构建链、不删除文件或自动下载模型。
+**非目标**：不在 R1 到 R3 期间迁移 T12 旧页（R4 一次性完成）、不做 T14 大图/动态筛选、不新增 CLI 功能、不引入远程 SD/云鉴权/多用户/CDN/前端构建链、不删除文件或自动下载模型。
 
 **现状与缺口（按代码实际盘点）**：
 
