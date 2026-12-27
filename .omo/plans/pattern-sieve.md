@@ -1093,9 +1093,10 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
   - core 在 `mode === "move"` 时禁用 label 快捷键（`G/B/U/Z`），只保留灯箱 Esc/左右键；`#undo` 按钮在两页共用同一 id，但 sort 页文案为“撤销最近动作”。
   - 撤销按钮调用 `/api/undo`（全局最近动作），按钮/提示显示最近动作类型；不新增按类型撤销 API。
   - 冻结 annotation（`state.frozen`）显示只读横幅（`#sort-frozen-banner`，文案含“冻结只读，不能移动文件”）并禁用全部移动按钮，保留查看/桶筛选；后端 `read_only` 403 仍是最终防线。
-  - 重复簇分拣：显示重复簇列表、代表图选择、“其余成员移到 review”动作，支持 `#/sort?cluster=<cluster_id>` 定位；标注页重复簇页签只读并给出跳转链接 `#/sort?cluster=<cluster_id>`。
+  - 重复簇分拣：显示重复簇列表、代表图选择、“其余成员移到 review”动作，支持 `#/sort?cluster=<cluster_id>`：读取 hash 参数后自动切到重复簇页签并定位/高亮对应 `[data-cluster-id]`，不存在时提示并显示全部簇；标注页重复簇页签只读并给出跳转链接 `#/sort?cluster=<cluster_id>`（每行链接带簇 id）。
   - CLI 工具页签（折叠）：仅 `triage move` 与 `triage undo` 表单；从 `pages/review.js` 整体迁移 `triage move` 表单（含 `data-cli-option="--to"`、`filenames`、`--revision`、`--with-label`、`--yes`）与 `triage undo` 表单（`data-cli-option="--action"`），命令标记与这些选项标记都落在 `pages/sort.js`，确保 T13 覆盖测试在 sort 页能匹配到全部 `triage move`/`triage undo` 选项。
 - 两个页面均保留“CLI 工具”切换按钮，但工具表单只归属各自页面；工具区放在 `data-no-form-state` 工作台容器之外，保留 `t13:form:v2:<route>` 恢复能力。
+- 具体迁移 `pages/review.js` 的 `triage move` 表单 handler（`#mv-run` 构造 `{to, filenames, with_label, yes, revision}` 调 `/api/triage/move`）与 `triage undo` 表单 handler（`#undo-refresh` 调 `/api/actions` 填充 `#undo-action`，`#undo-run` 调 `/api/triage/undo`）到 `pages/sort.js`；review.js 删除对应 handler 与 DOM，避免重复 id 和死代码。
 
 **选择器与前端模块契约（兼容旧测试）**：
 
@@ -1108,11 +1109,12 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - 命令标记写法：`review-core.js` 模板里不写 `data-cli-command` 字面量；`pages/review.js` 给冲突面板/标注容器传 `markers.conflicts="triage conflicts"` 与页面壳上的 `triage label`，`pages/sort.js` 在分拣容器/CLI 工具表单上写 `triage move`、`triage undo`；`data-cli-option` 仍可在 core 的共享控件（filenames/label/note/action/resolution/show_ignored/resolve）。
 - 路由参数保护：更新筛选/桶时用 `history.replaceState` 合并已有 query 参数（保留 `cluster`/`bucket`），不要整串覆盖丢失深链；page 切换或切到 CLI 工具页签时关闭灯箱；筛选 hash 用 `encodeURIComponent(JSON.stringify(values))`，解析失败回退 sessionStorage/空。
 - 动作按钮由页面层渲染/绑定：标注页只渲染 `data-act`/`data-bulk`；分拣页只渲染 `data-move`/`data-move-bulk` 与桶控件，避免 core 内分支继续耦合。
-- `review-workbench.js` 直接删除（全部引用在同次提交内迁移到 `review-core.js`/`review.js`/`sort.js`，不保留双实现）；`review-workbench.css` 重命名为 `workbench.css`，类名同步改为 `.workbench`，更新 `index.html` 与 `tests/test_t13_api.py` 中 `.review-workbench` 断言、`test_triage_fs.py` 旧文件断言；新文件需在 `static` 目录白名单下可访问，旧路径 `/static/pages/review-workbench.js` 与 `/static/review-workbench.css` 返回 404。
+- `review-workbench.js` 直接删除（全部引用在同次提交内迁移到 `review-core.js`/`review.js`/`sort.js`，不保留双实现）；`review-workbench.css` 重命名为 `workbench.css`，模板与 CSS 中 `.review-workbench` 类名同步改为 `.workbench`（含 JS 里创建的 `.review-workbench` 容器/卡片类），更新 `index.html` 与 `tests/test_t13_api.py` 中 `.review-workbench` 断言、`test_triage_fs.py` 旧文件断言；新文件需在 `static` 目录白名单下可访问，旧路径 `/static/pages/review-workbench.js` 与 `/static/review-workbench.css` 返回 404。
 - 错误处理：标注页保持 `silentConflict:true` 的 API 包装，用 `#selection-errors` 展示标注冲突；分拣页使用默认 `api`，409/revision 冲突触发全局 conflict banner 并重新拉取列表/状态，冻结 `read_only` 显示只读提示，不静默丢弃选择。
 - 异步回调与 page 切换：当前 `review.js` 的 `api("/api/state").then(...)` 直接写 `#t12-root`，路由切走后会空引用；core 与两个 page 的异步回调统一先检查 `disposed`/元素存在再写 DOM，`render` 返回的 cleanup 同时清理 core 与 page 自身 `document` 监听（keydown）、`dialog` 与自身事件，切换 workbench/CLI 工具页签时调用 `closeLightbox()`；core 的 `mountReviewCore` 返回 cleanup 函数。
 - 确认文案与测试：单张移动增加确认（`确认将 1 张从 <bucket> 移动到 <bucket>？`），批量移动沿用 `确认将 N 张移动到 <bucket>？`；T12 `click_card_move`/`moves` 需补 `expect_dialog`，T13 smoke 也要声明确认，避免 unexpected dialog。
 - 路由与壳：`index.html` 侧栏新增“三桶分拣”`href="#/sort"`，顶部 `workbench-link` 文案改“标注工作台”指向 `#/review`；`app.js` 注册 `sort` 页面；`router.js` 保持 hash 参数解析；两页工作台容器 `data-no-form-state`，CLI 工具区不加，避免状态串扰；view 切换按钮 review 用 `data-review-view`、sort 用 `data-sort-view`，各自切换时关闭灯箱。
+- 两个页面 `render(root, params)` 必须把 `params` 传给 core（`filters`、`bucket`、`cluster`）；`sort` 页的 `bucket` 参数只接受 `keep|review|reject`，其它值忽略并回到 all；`review` 页忽略未知参数但保留 hash 中其它键。页面 `render` 返回 cleanup，同时清理 core、page 自身事件与 `document` keydown。
 
 **覆盖矩阵与测试迁移清单（必须逐项更新）**：
 - `ui_coverage.py`：`COMMAND_PAGES["triage move"]="sort"`、`"triage undo"="sort"`；`MANUAL_ROWS` 中 `triage move`/`triage undo` 的 `ui_page`/`ui_control` 同步；`triage label`、`triage conflicts` 仍为 `review`。
