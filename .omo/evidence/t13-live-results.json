@@ -1,0 +1,22 @@
+{
+  "status": "passed",
+  "page_errors": [],
+  "console_errors": [],
+  "screenshots": [
+    "t13-live-scan.png",
+    "t13-live-review.png",
+    "t13-live-collect.png",
+    "t13-live-apply.png",
+    "t13-live-models.png",
+    "t13-live-prompt.png",
+    "t13-live-config.png",
+    "t13-live-apply-done.png"
+  ],
+  "checks": [
+    "7 pages load",
+    "scan config preview",
+    "models list missing",
+    "apply preview+commit",
+    "prompt compare"
+  ]
+}

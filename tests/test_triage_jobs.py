@@ -74,7 +74,6 @@ def test_job_lifecycle_progress_idempotent_persistence(tmp_path: Path):
     scan.mkdir(parents=True)
     out = allowed / "out1"
     release = threading.Event()
-    release.set()
     started = threading.Event()
     calls: list[str] = []
     pipeline, writer = fake_components(release, started, calls)
@@ -84,8 +83,8 @@ def test_job_lifecycle_progress_idempotent_persistence(tmp_path: Path):
         assert job["status"] in ("queued", "running")
         assert started.wait(timeout=3)
         again = manager.submit_scan(scan, out=out)
-        if again.get("idempotent"):
-            assert again["id"] == job["id"]
+        assert again.get("idempotent") is True and again["id"] == job["id"]
+        release.set()
         done = wait_terminal(manager, job["id"])
         assert done["status"] == "done"
         assert done["done"] == 3 and done["total"] == 3
