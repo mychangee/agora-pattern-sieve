@@ -1090,8 +1090,9 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
   - 桶选择/筛选（全部、keep、review、reject）：使用 `/api/items?filters=bucket:<bucket>` 的物理桶语义（`store.bucket_of`），不要用 `filter=keep`（后者是 `bucket == f or sieve_verdict == f`，会把 verdict 与物理桶混在一起）；支持 `#/sort?bucket=review` 深链，非法 bucket 回退 all；支持搜索/排序/分页、卡片网格与灯箱、多选筛选（与标注页相同的 facets 来源但独立状态 key）。
   - 冻结 annotation 的 `bucket_of` 返回 `images`，分拣页默认显示全部并禁用/隐藏 keep/review/reject 桶切换与移动按钮，只显示只读横幅。
   - 单张移动：卡片 `data-move="keep|review|reject"`；批量移动：勾选后 `data-move-bulk`（只使用该属性，不再复用 `data-bulk`）；每次确认显示数量与目标桶；不使用 `G/B/U` 快捷键做移动。
+  - core 在 `mode === "move"` 时禁用 label 快捷键（`G/B/U/Z`），只保留灯箱 Esc/左右键；`#undo` 按钮在两页共用同一 id，但 sort 页文案为“撤销最近动作”。
   - 撤销按钮调用 `/api/undo`（全局最近动作），按钮/提示显示最近动作类型；不新增按类型撤销 API。
-  - 冻结 annotation（`state.frozen`）显示只读横幅并禁用全部移动按钮，保留查看/桶筛选；后端 `read_only` 403 仍是最终防线。
+  - 冻结 annotation（`state.frozen`）显示只读横幅（`#sort-frozen-banner`，文案含“冻结只读，不能移动文件”）并禁用全部移动按钮，保留查看/桶筛选；后端 `read_only` 403 仍是最终防线。
   - 重复簇分拣：显示重复簇列表、代表图选择、“其余成员移到 review”动作，支持 `#/sort?cluster=<cluster_id>` 定位；标注页重复簇页签只读并给出跳转链接 `#/sort?cluster=<cluster_id>`。
   - CLI 工具页签（折叠）：仅 `triage move` 与 `triage undo` 表单；从 `pages/review.js` 整体迁移 `triage move` 表单（含 `data-cli-option="--to"`、`filenames`、`--revision`、`--with-label`、`--yes`）与 `triage undo` 表单（`data-cli-option="--action"`），命令标记与这些选项标记都落在 `pages/sort.js`，确保 T13 覆盖测试在 sort 页能匹配到全部 `triage move`/`triage undo` 选项。
 - 两个页面均保留“CLI 工具”切换按钮，但工具表单只归属各自页面；工具区放在 `data-no-form-state` 工作台容器之外，保留 `t13:form:v2:<route>` 恢复能力。
@@ -1109,9 +1110,9 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - 动作按钮由页面层渲染/绑定：标注页只渲染 `data-act`/`data-bulk`；分拣页只渲染 `data-move`/`data-move-bulk` 与桶控件，避免 core 内分支继续耦合。
 - `review-workbench.js` 直接删除（全部引用在同次提交内迁移到 `review-core.js`/`review.js`/`sort.js`，不保留双实现）；`review-workbench.css` 重命名为 `workbench.css`，类名同步改为 `.workbench`，更新 `index.html` 与 `tests/test_t13_api.py` 中 `.review-workbench` 断言、`test_triage_fs.py` 旧文件断言；新文件需在 `static` 目录白名单下可访问，旧路径 `/static/pages/review-workbench.js` 与 `/static/review-workbench.css` 返回 404。
 - 错误处理：标注页保持 `silentConflict:true` 的 API 包装，用 `#selection-errors` 展示标注冲突；分拣页使用默认 `api`，409/revision 冲突触发全局 conflict banner 并重新拉取列表/状态，冻结 `read_only` 显示只读提示，不静默丢弃选择。
-- 异步回调与 page 切换：当前 `review.js` 的 `api("/api/state").then(...)` 直接写 `#t12-root`，路由切走后会空引用；core 与两个 page 的异步回调统一先检查 `disposed`/元素存在再写 DOM，`render` 返回的 cleanup 同时清理 core 与 page 自身监听；切换 workbench/CLI 工具页签时调用 `closeLightbox()`。
+- 异步回调与 page 切换：当前 `review.js` 的 `api("/api/state").then(...)` 直接写 `#t12-root`，路由切走后会空引用；core 与两个 page 的异步回调统一先检查 `disposed`/元素存在再写 DOM，`render` 返回的 cleanup 同时清理 core 与 page 自身 `document` 监听（keydown）、`dialog` 与自身事件，切换 workbench/CLI 工具页签时调用 `closeLightbox()`；core 的 `mountReviewCore` 返回 cleanup 函数。
 - 确认文案与测试：单张移动增加确认（`确认将 1 张从 <bucket> 移动到 <bucket>？`），批量移动沿用 `确认将 N 张移动到 <bucket>？`；T12 `click_card_move`/`moves` 需补 `expect_dialog`，T13 smoke 也要声明确认，避免 unexpected dialog。
-- 路由与壳：`index.html` 侧栏新增“三桶分拣”`href="#/sort"`，顶部 `workbench-link` 改指向 `#/review` 或新增分拣入口；`app.js` 注册 `sort` 页面；`router.js` 保持 hash 参数解析；两页工作台容器 `data-no-form-state`，CLI 工具区不加，避免状态串扰。
+- 路由与壳：`index.html` 侧栏新增“三桶分拣”`href="#/sort"`，顶部 `workbench-link` 文案改“标注工作台”指向 `#/review`；`app.js` 注册 `sort` 页面；`router.js` 保持 hash 参数解析；两页工作台容器 `data-no-form-state`，CLI 工具区不加，避免状态串扰；view 切换按钮 review 用 `data-review-view`、sort 用 `data-sort-view`，各自切换时关闭灯箱。
 
 **覆盖矩阵与测试迁移清单（必须逐项更新）**：
 - `ui_coverage.py`：`COMMAND_PAGES["triage move"]="sort"`、`"triage undo"="sort"`；`MANUAL_ROWS` 中 `triage move`/`triage undo` 的 `ui_page`/`ui_control` 同步；`triage label`、`triage conflicts` 仍为 `review`。
@@ -1119,7 +1120,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - `tests/test_t13_api.py`、`tests/test_triage_enhancements.py`、`tests/test_triage_fs.py`：静态文件引用从 `review-workbench.js/css` 改为新模块名/核心文件，断言新模块可访问、CSP 无 inline；验证 `/static/pages/sort.js`、`/static/pages/review-core.js` 与 `/static/workbench.css` 可访问（认证后），旧路径返回 404。具体断言 `test_t13_api.py`/`test_triage_fs.py` 中 `mountReviewWorkbench` 需改为新导出名（如 `mountReviewCore`），`test_triage_enhancements.py` 的 `"批量"` 文本断言改到 label 页/core 对应文件；`test_triage_fs.py` 不再引用 `review-workbench.js` 且断言旧 `review-workbench.css/js` 不存在。
 - T12 `t12_live_browser.py`：场景路由表调整 `moves` → `#/sort`；`new_page` 的 route 就绪判断增加 `sort`（等待 `[data-workbench] #state-info` 含“张”），不再走 `#page h2` 兜底；`moves` 流程改为 sort 页单张移动确认（`expect_dialog`）→undo→批量移动确认→undo，再切 `#/review` 做 `label` 验证；`click_card_move` 需配合 dialog 断言；服务层 `label_and_move` 由 `tests/test_triage.py::test_triage_move_label_and_move_undo` 保留，UI 不测试 `#mode`；`single` 冻结断言改为 review 页 `button[data-move]` 为 0、sort 页只读横幅与禁用按钮；`wait_revision` 用 `[data-workbench]`；`h1` 文本断言同步（review 为“审阅工作台”，sort 为“三桶分拣”）。
 - T13 `t13_live_browser.py`：页面加载从 7 页增加到 8 页（`scan/review/sort/collect/apply/models/prompt/config`），新增 `t13-live-sort.png`；原生审阅选择器从 `#review-workbench` 改为 `[data-workbench]` / `#review-workbench` 页面根前缀并更新 `#multi-filter` 断言；**T13 夹具是冻结 annotation**，所以 T13 smoke 在 sort 页只验证只读横幅、禁用移动按钮和桶筛选，不验证移动成功/undo（成功路径由 T12 `moves` 非冻结 triage 夹具覆盖；如需在 T13 验证成功路径，另起第二个普通 triage server fixture，成本更高，先不加）；覆盖 review 无移动按钮、重复簇从 review 跳转 `#/sort?cluster=...`、两页筛选状态互不串、零 pageerror/console error、零外网；checks 列表更新并记录 8 页数量。
-- 默认 `pytest` + `-m ml`、Node `node --check` / 现有 JS helper 单测、T12/T13 smoke 证据更新；README/AGENTS/计划执行状态同步（页面数 7→8，`/app#/sort` 说明）。
+- 默认 `pytest` + `-m ml`、Node `node --check` / 现有 JS helper 单测、T12/T13 smoke 证据更新；`test_cli_compat.py` 不因 T16 变化（无 CLI 改动）；README（第 213 行起的侧栏 7 页面说明、第 221 行 `review-workbench.js` 引用）、AGENTS（第 87 行 `/app#/review` 引用）、计划执行状态同步为 8 页面并说明 `/app#/sort`、`workbench.css`、`review-core.js`。
 
 **数据与兼容语义**：
 - 只为 `/api/action` 发 `label`/`note`（标注页）或 `move`（分拣页）；`label_and_move` 仅保留 API/CLI 兼容，不在 UI 出现。
