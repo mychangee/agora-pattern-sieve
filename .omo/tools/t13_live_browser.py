@@ -128,9 +128,21 @@ def main() -> int:
             expect(page.locator("#review-workbench #items .card").first).to_be_visible(timeout=10000)
             expect(page.locator("iframe")).to_have_count(0)
             expect(page.locator("#picker-dialog")).to_have_count(1)
+            expect(page.locator("#multi-filter")).to_be_visible()
+            page.locator("#items .card img").first.click()
+            expect(page.locator("#lightbox")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(page.locator("#lightbox")).not_to_be_visible()
             path = EVIDENCE / "t13-live-workbench.png"
             page.screenshot(path=str(path))
             shots.append(path.name)
+            # native review CLI tools: eval form endpoint
+            page.locator('[data-review-view="tools"]').click()
+            page.locator("#eval-reports").fill(str(scratch / "apply-report.json"))
+            page.locator("#eval-labels").fill(str(scratch / "annotation" / "labels.tsv"))
+            page.locator("#eval-out").fill(str(scratch / "eval-out"))
+            page.locator("#eval-run").click()
+            expect(page.locator("#eval-result")).to_contain_text("summary", timeout=10000)
             # config preview on scan page
             page.goto(f"http://127.0.0.1:{port}/app#/scan", wait_until="domcontentloaded")
             page.evaluate("() => sessionStorage.setItem('t13:form:scan', JSON.stringify({ 'scan-out': 'sieve-out' }))")
@@ -157,6 +169,14 @@ def main() -> int:
             path = EVIDENCE / "t13-live-apply-done.png"
             page.screenshot(path=str(path))
             shots.append(path.name)
+            mappings = sorted((scratch / "dest").glob("待筛选_*/mapping.tsv"))
+            assert mappings, "apply 未生成 mapping.tsv"
+            page.locator("#apply-undo-mapping").fill(str(mappings[0]))
+            page.locator("#apply-undo-preview").click()
+            expect(page.locator("#apply-undo-result")).to_contain_text('"dry_run": true', timeout=10000)
+            page.locator("#apply-undo-confirm").check()
+            page.locator("#apply-undo-run").click()
+            expect(page.locator("#apply-undo-result")).to_contain_text("已回滚 2 张", timeout=10000)
             # prompt compare page quick
             page.goto(f"http://127.0.0.1:{port}/app#/prompt", wait_until="domcontentloaded")
             page.locator('[data-subtab="compare"]').click()
@@ -165,6 +185,10 @@ def main() -> int:
             page.locator("#cmp-out").fill(str(scratch / "compare-out"))
             page.locator("#cmp-run").click()
             expect(page.locator("#cmp-result")).to_contain_text("before 2 张", timeout=10000)
+            # config doctor
+            page.goto(f"http://127.0.0.1:{port}/app#/config", wait_until="domcontentloaded")
+            page.locator("#doctor-run").click()
+            expect(page.locator("#doctor-result")).to_contain_text("状态", timeout=10000)
             browser.close()
     finally:
         proc.send_signal(signal.SIGTERM)
@@ -177,7 +201,7 @@ def main() -> int:
         "page_errors": errors,
         "console_errors": console_errors,
         "screenshots": shots,
-        "checks": ["7 pages load", "native review workbench", "scan default out blank", "scan config preview", "models list missing", "apply preview+commit", "prompt compare"],
+        "checks": ["7 pages load", "native review workbench", "review lightbox", "review multi-filter", "eval form", "scan default out blank", "scan config preview", "models list missing", "apply preview+commit+undo", "prompt compare", "doctor"],
     }
     (EVIDENCE / "t13-live-results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     lines = [

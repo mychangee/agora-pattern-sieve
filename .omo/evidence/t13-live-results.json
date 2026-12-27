@@ -16,10 +16,14 @@
   "checks": [
     "7 pages load",
     "native review workbench",
+    "review lightbox",
+    "review multi-filter",
+    "eval form",
     "scan default out blank",
     "scan config preview",
     "models list missing",
-    "apply preview+commit",
-    "prompt compare"
+    "apply preview+commit+undo",
+    "prompt compare",
+    "doctor"
   ]
 }
