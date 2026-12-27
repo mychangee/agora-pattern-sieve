@@ -1086,7 +1086,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
   - 移除 `#mode`、批量/卡片三桶移动按钮与 `label_and_move`/`move` 分支；快捷键和标注按钮只发 `action: "label"`（备注 `action: "note"`）。
   - **冲突页明确例外**：冲突解决保留在标注页；其中 `trust_label` 在非冻结 triage 工作区会移动文件，作为“冲突修复”例外路径，保留确认弹窗与冻结拒绝；不作为日常分拣入口。UI 需在冲突页显示该动作会移动文件的提示。
   - 冻结 annotation 下标注正常可用；页面不出现 `data-move` / `data-move-bulk` 三桶移动控件。
-- **`/app#/sort` 分拣页**（页面标题“三桶分拣”，工作台 `h1`“三桶分拣”）
+- **`/app#/sort` 分拣页**（页面标题“三桶分拣”，工作台 `h1`“三桶分拣”；`#state-info` 显示总张数与冻结状态，桶计数可选不阻塞）
   - 桶选择/筛选（全部、keep、review、reject）：使用 `/api/items?filters=bucket:<bucket>` 的物理桶语义（`store.bucket_of`），不要用 `filter=keep`（后者是 `bucket == f or sieve_verdict == f`，会把 verdict 与物理桶混在一起）；支持 `#/sort?bucket=review` 深链，非法 bucket 回退 all；支持搜索/排序/分页、卡片网格与灯箱、多选筛选（与标注页相同的 facets 来源但独立状态 key）。
   - 冻结 annotation 的 `bucket_of` 返回 `images`，分拣页默认显示全部并禁用/隐藏 keep/review/reject 桶切换与移动按钮，只显示只读横幅。
   - 单张移动：卡片 `data-move="keep|review|reject"`；批量移动：勾选后 `data-move-bulk`（只使用该属性，不再复用 `data-bulk`）；每次确认显示数量与目标桶；不使用 `G/B/U` 快捷键做移动。
@@ -1105,14 +1105,15 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 - 两页 `#items`、`.card`、`#pager`、`#multi-filter`、`#lightbox`、`#toast` 等选择器一致，测试改用页面根前缀（如 `#sort-workbench #items`）避免跨页歧义。
 - 命令标记归属锁定：`data-cli-command="triage label"`、`triage conflicts` 只出现在 `pages/review.js` 页面壳/表单中，`triage move`、`triage undo` 只出现在 `pages/sort.js`；`review-core.js` 不包含 `data-cli-command`，避免覆盖测试因读取 core 而让错误页面误通过。选项标记 `data-cli-option` 可在 core 的筛选/操作控件上，但需由页面级断言验证操作按钮归属。
 - `review-core.js` 负责共享卡片、筛选/facets、多选筛选、分页、选择/Shift 连选、灯箱、toast、事件绑定、cleanup、`dataset.revision`、`dataset.frozen`，并统一调用一次 `/api/state`（通过回调把 state 交给页面，去掉 `/api/state` 重复请求）；页面传入 `{ root, page: "review"|"sort", storageKey: "sieveReviewFilters"|"sieveSortFilters", hashPrefix: "#/review"|"#/sort", mode: "label"|"move", frozen, tabs: ["review","duplicates","conflicts"] | ["sort","duplicates"], baseFilters: () => [], facetsExclude: ["bucket"], actions: { showLabel: bool, showMove: bool }, markers: { conflicts?: "triage conflicts" } }`；review 根节点锁定 `id="review-workbench" data-workbench`，sort 根节点 `id="sort-workbench" data-workbench`。
-- 共享 core 暴露明确方法给页面，页面不直接操作内部状态：`reload()`、`getSelected()`、`clearSelection()`、`onState(callback)`、`closeLightbox()`；标注/分拣按钮只在页面层绑定，`bulk` 操作通过 core 的选中集与 `reload()` 完成。分拣页 `baseFilters` 返回 `bucket:<bucket>`（或 all 时为空），`facetsExclude=["bucket"]` 避免多选筛选里再出现桶维度；标注页保留 bucket 多选筛选。
+- 共享 core 暴露明确方法给页面，页面不直接操作内部状态：`reload()`、`getSelected()`、`clearSelection()`、`onState(callback)`、`closeLightbox()`；标注/分拣按钮只在页面层绑定，`bulk` 操作通过 core 的选中集与 `reload()` 完成。`reload()` 每次读取最新 `baseFilters` 并默认回到第 1 页。
+- 分拣页 `baseFilters` 返回 `bucket:<bucket>`（或 all 时为空），`facetsExclude=["bucket"]` 避免多选筛选里再出现桶维度；标注页保留 bucket 多选筛选。分拣页切换 bucket、成功移动或批量移动后调用 `clearSelection()`（分拣页不清除会保留隐藏桶中的选择，当前 `pruneSelection` 按全量 items 校验会继续保留这些选中项，可能导致误移），并保持 `#selected-info` 显示当前总选中数。
 - 命令标记写法：`review-core.js` 模板里不写 `data-cli-command` 字面量；`pages/review.js` 给冲突面板/标注容器传 `markers.conflicts="triage conflicts"` 与页面壳上的 `triage label`，`pages/sort.js` 在分拣容器/CLI 工具表单上写 `triage move`、`triage undo`；`data-cli-option` 仍可在 core 的共享控件（filenames/label/note/action/resolution/show_ignored/resolve）。
 - 路由参数保护：更新筛选/桶时用 `history.replaceState` 合并已有 query 参数（保留 `cluster`/`bucket`），不要整串覆盖丢失深链；page 切换或切到 CLI 工具页签时关闭灯箱；筛选 hash 用 `encodeURIComponent(JSON.stringify(values))`，解析失败回退 sessionStorage/空。
 - 动作按钮由页面层渲染/绑定：标注页只渲染 `data-act`/`data-bulk`；分拣页只渲染 `data-move`/`data-move-bulk` 与桶控件，避免 core 内分支继续耦合。
 - `review-workbench.js` 直接删除（全部引用在同次提交内迁移到 `review-core.js`/`review.js`/`sort.js`，不保留双实现）；`review-workbench.css` 重命名为 `workbench.css`，模板与 CSS 中 `.review-workbench` 类名同步改为 `.workbench`（含 JS 里创建的 `.review-workbench` 容器/卡片类），更新 `index.html` 与 `tests/test_t13_api.py` 中 `.review-workbench` 断言、`test_triage_fs.py` 旧文件断言；新文件需在 `static` 目录白名单下可访问，旧路径 `/static/pages/review-workbench.js` 与 `/static/review-workbench.css` 返回 404。
 - 错误处理：标注页保持 `silentConflict:true` 的 API 包装，用 `#selection-errors` 展示标注冲突；分拣页使用默认 `api`，409/revision 冲突触发全局 conflict banner 并重新拉取列表/状态，冻结 `read_only` 显示只读提示，不静默丢弃选择。
 - 异步回调与 page 切换：当前 `review.js` 的 `api("/api/state").then(...)` 直接写 `#t12-root`，路由切走后会空引用；core 与两个 page 的异步回调统一先检查 `disposed`/元素存在再写 DOM，`render` 返回的 cleanup 同时清理 core 与 page 自身 `document` 监听（keydown）、`dialog` 与自身事件，切换 workbench/CLI 工具页签时调用 `closeLightbox()`；core 的 `mountReviewCore` 返回 cleanup 函数。
-- 确认文案与测试：单张移动增加确认（`确认将 1 张从 <bucket> 移动到 <bucket>？`），批量移动沿用 `确认将 N 张移动到 <bucket>？`；T12 `click_card_move`/`moves` 需补 `expect_dialog`，T13 smoke 也要声明确认，避免 unexpected dialog。
+- 确认文案与测试：单张移动增加确认（`确认将 1 张从 <bucket> 移动到 <bucket>？`），批量移动沿用 `确认将 N 张移动到 <bucket>？`；T12 `click_card_move`/`moves` 需补 `expect_dialog`（单张匹配“确认将 1 张从 review 移动到 reject”，批量匹配“确认将 1 张移动到 reject”），T13 smoke 在冻结页只读不触发移动确认，避免 unexpected dialog。
 - 路由与壳：`index.html` 侧栏新增“三桶分拣”`href="#/sort"`，顶部 `workbench-link` 文案改“标注工作台”指向 `#/review`；`app.js` 注册 `sort` 页面；`router.js` 保持 hash 参数解析；两页工作台容器 `data-no-form-state`，CLI 工具区不加，避免状态串扰；view 切换按钮 review 用 `data-review-view`、sort 用 `data-sort-view`，各自切换时关闭灯箱。
 - 两个页面 `render(root, params)` 必须把 `params` 传给 core（`filters`、`bucket`、`cluster`）；`sort` 页的 `bucket` 参数只接受 `keep|review|reject`，其它值忽略并回到 all；`review` 页忽略未知参数但保留 hash 中其它键。页面 `render` 返回 cleanup，同时清理 core、page 自身事件与 `document` keydown。
 
