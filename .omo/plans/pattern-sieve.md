@@ -1039,6 +1039,7 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 ### T14 优化与收尾清单（审阅建议）
 
 - **正确性优先**
+  - `scan --cache-dir` 显式拒绝位于被扫描根目录内部、冻结 annotation 内或 allow-root 之外的缓存目录，保持缓存不写入扫描源/冻结目录。
   - `_write_import_variant_map` 只映射本次实际导入/新增的行（按 source/filename 精确匹配），避免再次导入时把旧批次错误归到新 `variant_id`。
   - CLI `apply --undo` 默认传入冻结目录保护（至少禁止涉及 `annotation/images`），与 web 路由保持一致。
   - `write_html(path, records, duplicate_clusters)` 要么真正渲染簇 badge/筛选，要么删除未使用参数并明确簇只在工作台展示。
