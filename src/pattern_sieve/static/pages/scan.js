@@ -11,7 +11,7 @@ export default {
         <h2>扫描</h2>
         <div class="grid2">
           <label class="field" data-cli-option="root"><span>扫描目录</span><div class="row"><input id="scan-root" class="grow" placeholder="/path/to/images"><button type="button" data-pick="scan-root" data-mode="dir">浏览</button></div></label>
-          <label class="field" data-cli-option="-o"><span>输出目录</span><div class="row"><input id="scan-out" class="grow" value="sieve-out"><button type="button" data-pick="scan-out" data-mode="dir" data-new="1">浏览</button></div></label>
+          <label class="field" data-cli-option="-o"><span>输出目录（可选）</span><div class="row"><input id="scan-out" class="grow" placeholder="留空自动生成 triage-out/<job>"><button type="button" data-pick="scan-out" data-mode="dir" data-new="1">浏览</button></div></label>
           <label class="field" data-cli-option="--config"><span>TOML 配置（可选）</span><div class="row"><input id="scan-config" class="grow" placeholder="sieve.toml"><button type="button" data-pick="scan-config" data-mode="file" data-ext="toml">浏览</button></div></label>
         </div>
         <div class="row">
@@ -65,15 +65,20 @@ export default {
         renderJobBox(jobBox, data.job);
         listen(data.job.id);
       } catch (error) {
-        if (error.code === "out_not_empty" && !retried && confirm(`${error.message}\n确认覆盖该目录下的 report 文件？`)) {
-          payload.overwrite_out = true;
-          return submitScan(payload, true);
+        if (error.code === "out_not_empty" && !retried) {
+          if (confirm(`${error.message}\n确认覆盖该目录下的 report 文件？`)) {
+            payload.overwrite_out = true;
+            return submitScan(payload, true);
+          }
+          errorBox.textContent = "已取消覆盖：输出目录已有旧报告。请换一个空目录，或再次扫描并确认覆盖。";
+          return;
         }
         errorBox.textContent = formatError(error);
       }
     }
     root.querySelector("#scan-start").addEventListener("click", () => {
-      const payload = { root: textValue("scan-root"), out: textValue("scan-out") || "sieve-out", only_failed: boolValue("scan-only-failed"), quiet: boolValue("scan-quiet") };
+      const payload = { root: textValue("scan-root"), only_failed: boolValue("scan-only-failed"), quiet: boolValue("scan-quiet") };
+      if (textValue("scan-out")) payload.out = textValue("scan-out");
       if (textValue("scan-config")) payload.config = textValue("scan-config");
       if (payload.only_failed) payload.only_failed = true;
       if (payload.quiet) payload.quiet = true;

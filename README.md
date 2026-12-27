@@ -256,7 +256,7 @@ sieve triage verify-validation annotation/versions/v2
 - 普通 `triage/` 工作区可自由移动三桶，移动/导入/冲突解决/整批 undo 写入 `actions.jsonl`；主指标仍以 `annotation/labels.tsv` 为准。
 - `sieve collect` 默认 dry-run；复制前按 SHA-256 去重、检查 `--max-bytes` / 磁盘空间、同名不同 sha 用 `<stem>-<sha8>.png`；新行写 `split=pool`、`source=pool-<batch>`；撤销批次只移动到 `annotation/meta/collect-undo/<batch>/`，不删除文件。
 - 工作台 API 需要一次性 bootstrap token / session cookie 或 Bearer；Host/Origin 精确匹配本地端口，Cookie POST 需要 `X-CSRF-Token`；响应带 CSP `script-src 'self'`、nosniff、no-referrer；`serve --allow-root` 限制 API 可访问路径，默认包含被 serve 的目录与启动 cwd；缩略图按需缓存，不内嵌 base64。
-- 工作台里 `scan-root` / `scan-out` / `scan-config` / `report-path` 都支持点“浏览”在允许根目录内选目录或文件（`GET /api/fs/list`）；手输仍可用。`scan-out` 选已有非空目录时提交需要二次确认并带 `overwrite_out=true`，不会删除目录内其它文件。要选默认根之外的目录，启动 `serve` 时加 `--allow-root`。
+- 工作台里 `scan-root` / `scan-out` / `scan-config` / `report-path` 都支持点“浏览”在允许根目录内选目录或文件（`GET /api/fs/list`）；手输仍可用。`scan-out` 留空会自动生成唯一的 `triage-out/<job>` 目录，避免与 `sieve-out` 旧报告冲突；显式选择已有非空目录时提交需要二次确认并带 `overwrite_out=true`，不会删除目录内其它文件。要选默认根之外的目录，启动 `serve` 时加 `--allow-root`。
 - 标注文件读取兼容 UTF-8 / UTF-8 BOM / GB18030 / CRLF；`reviwe` 自动归一化，忽略 `Zone.Identifier`。
 - 工作台支持批量选择、冲突解决/忽略、页面内触发 scan job（单 worker 队列、可取消、重启标 interrupted）；`--allow-root` 外路径、符号链接逃逸、冻结目录写路径均被拒绝。
 - 旧桶通过 `sieve triage import --source-buckets DIR --workdir DIR [--latest]` 接管；mapping 元数据写 `import-log.jsonl`，不改 note；copy 导入撤销时副本隔离到 `.triage-undo/<batch>/`。

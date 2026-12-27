@@ -135,6 +135,7 @@ def main() -> int:
             shots.append(path.name)
             # config preview on scan page
             page.goto(f"http://127.0.0.1:{port}/app#/scan", wait_until="domcontentloaded")
+            expect(page.locator("#scan-out")).to_have_value("")
             page.locator("#scan-config-text").fill("[semantic]\nenabled = true\n")
             page.locator("#scan-preview-config").click()
             expect(page.locator("#scan-config-result")).to_contain_text("config_hash")
@@ -175,7 +176,7 @@ def main() -> int:
         "page_errors": errors,
         "console_errors": console_errors,
         "screenshots": shots,
-        "checks": ["7 pages load", "static /review workbench", "scan config preview", "models list missing", "apply preview+commit", "prompt compare"],
+        "checks": ["7 pages load", "static /review workbench", "scan default out blank", "scan config preview", "models list missing", "apply preview+commit", "prompt compare"],
     }
     (EVIDENCE / "t13-live-results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     lines = [

@@ -407,9 +407,13 @@ async function submitScan(payload, retried) {
     renderJob(data.job);
     pollJob(data.job.id);
   } catch (err) {
-    if (err.code === "out_not_empty" && !retried && confirm(err.message + "\n确认覆盖该目录下的 report 文件？")) {
-      payload.overwrite_out = true;
-      await submitScan(payload, true);
+    if (err.code === "out_not_empty" && !retried) {
+      if (confirm(err.message + "\n确认覆盖该目录下的 report 文件？")) {
+        payload.overwrite_out = true;
+        await submitScan(payload, true);
+        return;
+      }
+      alert("已取消覆盖：输出目录已有旧报告。请换一个空目录，或再次扫描并确认覆盖。");
       return;
     }
     alert(errText(err));

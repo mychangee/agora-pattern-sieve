@@ -16,6 +16,7 @@
   "checks": [
     "7 pages load",
     "static /review workbench",
+    "scan default out blank",
     "scan config preview",
     "models list missing",
     "apply preview+commit",
