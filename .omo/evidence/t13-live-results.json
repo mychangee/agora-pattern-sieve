@@ -18,6 +18,7 @@
     "native review workbench",
     "review lightbox",
     "review multi-filter",
+    "review duplicate cluster frozen guard",
     "eval form",
     "scan default out blank",
     "scan config preview",

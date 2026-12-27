@@ -30,10 +30,6 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def opt_eval(default: Any = None, **kwargs: Any):
-    return opt(default, **kwargs)
-
-
 THRESHOLD_SPECS: tuple[tuple[str, str, str, str], ...] = (
     ("semantic", "aesthetic_threshold", "aesthetic_score", "lt"),
     ("semantic", "aesthetic_fail_threshold", "aesthetic_score", "lt"),

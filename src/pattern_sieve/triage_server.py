@@ -481,7 +481,8 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(size))
         for key, value in BASE_HEADERS.items():
-            self.send_header(key, value)
+            if key not in extra_headers:
+                self.send_header(key, value)
         if "Content-Security-Policy" not in extra_headers:
             self.send_header("Content-Security-Policy", _csp_header())
         for key, value in extra_headers.items():

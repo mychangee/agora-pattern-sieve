@@ -36,6 +36,18 @@ def build_fixture() -> Path:
         rows.append(f"{name}\t{label}\t\tphase1-97\tpattern-sieve/annotation/images/{name}\t{'keep' if label == 'good' else 'reject'}")
     (root / "labels.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
     TriageStore(root).migrate_annotation()
+    (root / "report.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "images": [],
+                "duplicate_clusters": [
+                    {"cluster_id": "dup-test", "exact": True, "representative": "a.png", "members": ["a.png", "b.png"], "edges": []}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
     src = BASE / "apply-src"
     src.mkdir()
     images = []
@@ -129,10 +141,15 @@ def main() -> int:
             expect(page.locator("iframe")).to_have_count(0)
             expect(page.locator("#picker-dialog")).to_have_count(1)
             expect(page.locator("#multi-filter")).to_be_visible()
+            expect(page.locator("#multi-filter option")).not_to_have_count(0)
             page.locator("#items .card img").first.click()
             expect(page.locator("#lightbox")).to_be_visible()
             page.keyboard.press("Escape")
             expect(page.locator("#lightbox")).not_to_be_visible()
+            page.locator('button[data-tab="duplicates"]').click()
+            expect(page.locator("#dups-list")).to_contain_text("dup-test")
+            page.locator("#dups-list button", has_text="其余成员移到 review").click()
+            expect(page.locator("#toast")).to_contain_text("冻结目录禁止移动")
             path = EVIDENCE / "t13-live-workbench.png"
             page.screenshot(path=str(path))
             shots.append(path.name)
@@ -201,7 +218,7 @@ def main() -> int:
         "page_errors": errors,
         "console_errors": console_errors,
         "screenshots": shots,
-        "checks": ["7 pages load", "native review workbench", "review lightbox", "review multi-filter", "eval form", "scan default out blank", "scan config preview", "models list missing", "apply preview+commit+undo", "prompt compare", "doctor"],
+        "checks": ["7 pages load", "native review workbench", "review lightbox", "review multi-filter", "review duplicate cluster frozen guard", "eval form", "scan default out blank", "scan config preview", "models list missing", "apply preview+commit+undo", "prompt compare", "doctor"],
     }
     (EVIDENCE / "t13-live-results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     lines = [

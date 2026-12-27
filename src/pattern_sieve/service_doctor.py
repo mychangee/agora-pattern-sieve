@@ -61,15 +61,19 @@ def run_doctor(request: DoctorRequest, *, allow_roots: list[Path] | None = None)
     try:
         manifest = load_manifest()
         checks.append(_check("model_manifest", "ok", f"模型 manifest hash {manifest_hash()[:12]}", details={"models": len(manifest.get("models", {}))}))
-        rows = model_status()
-        missing = [row["model"] for row in rows if row["status"] == "missing"]
-        bad = [row["model"] for row in rows if row["status"] == "bad"]
-        if bad:
-            checks.append(_check("models", "error", f"模型哈希校验失败：{', '.join(bad)}", "运行 sieve models verify 或重新 fetch"))
-        elif missing:
-            checks.append(_check("models", "warn", f"部分可选模型未下载：{', '.join(sorted(set(missing)))}", "需要时运行 sieve models fetch"))
+        semantic_enabled = bool(cfg and (cfg.get("semantic") or {}).get("enabled"))
+        if not semantic_enabled:
+            checks.append(_check("models", "ok", "semantic 未启用，跳过模型文件哈希检查"))
         else:
-            checks.append(_check("models", "ok", "模型文件齐全"))
+            rows = model_status()
+            missing = [row["model"] for row in rows if row["status"] == "missing"]
+            bad = [row["model"] for row in rows if row["status"] == "bad"]
+            if bad:
+                checks.append(_check("models", "error", f"模型哈希校验失败：{', '.join(bad)}", "运行 sieve models verify 或重新 fetch"))
+            elif missing:
+                checks.append(_check("models", "warn", f"部分可选模型未下载：{', '.join(sorted(set(missing)))}", "需要时运行 sieve models fetch"))
+            else:
+                checks.append(_check("models", "ok", "模型文件齐全"))
     except (ModelError, OSError) as exc:
         checks.append(_check("models", "error", f"模型检查失败：{exc}", "运行 sieve models verify"))
 
