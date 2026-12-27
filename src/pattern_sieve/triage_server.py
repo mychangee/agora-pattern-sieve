@@ -575,7 +575,7 @@ class TriageRequestHandler(BaseHTTPRequestHandler):
             return
         path = parsed.path
         try:
-            if path in ("/", "/app", "/review") and self._bootstrap_valid(query):
+            if path in ("/", "/app") and self._bootstrap_valid(query):
                 self.server.bootstrap_used = True
                 self._send(
                     303,

@@ -85,7 +85,7 @@ def test_cli_options_are_covered_by_matrix():
 
 def test_static_pages_and_option_markers():
     rows = [row for row in coverage_rows() if not row.get("startup_only")]
-    pages = {row["ui_page"] for row in rows if row["ui_page"] not in ("legacy", "startup")}
+    pages = {row["ui_page"] for row in rows if row["ui_page"] != "startup"}
     for page in pages:
         path = STATIC / "pages" / f"{page}.js"
         assert path.is_file(), f"missing page {page}"
@@ -93,9 +93,11 @@ def test_static_pages_and_option_markers():
     assert (STATIC / "app.js").is_file()
     for row in rows:
         page = row["ui_page"]
-        if page in ("legacy", "startup"):
+        if page == "startup":
             continue
         text = (STATIC / "pages" / f"{page}.js").read_text(encoding="utf-8")
+        if page == "review":
+            text += "\n" + (STATIC / "pages" / "review-workbench.js").read_text(encoding="utf-8")
         command = row["command"]
         if row.get("api_only"):
             continue

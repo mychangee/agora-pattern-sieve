@@ -29,6 +29,7 @@ async function load(path, opts = {}) {
     state.selected = null;
     if (opts.preselect) state.selected = data.entries.find((entry) => entry.name === opts.preselect) || null;
     document.getElementById("picker-error").textContent = "";
+    if (data.path) localStorage.setItem(`sievePicker:${state.field}`, data.path);
     render();
   } catch (error) {
     if (seq === state.seq) document.getElementById("picker-error").textContent = formatError(error);
@@ -40,9 +41,25 @@ function render() {
   const data = state.data;
   if (!data) return;
   document.getElementById("picker-path").textContent = data.path;
+  document.getElementById("picker-truncated").hidden = !data.truncated;
   const roots = document.getElementById("picker-roots");
   roots.innerHTML = data.roots.map((root) => `<option value="${esc(root)}">${esc(root)}</option>`).join("");
   roots.value = data.root;
+  const crumbs = document.getElementById("picker-crumbs");
+  crumbs.innerHTML = "";
+  const rootParts = String(data.root || "").split("/").filter(Boolean);
+  const rootButton = el("button", { type: "button", class: "crumb", text: rootParts.length ? rootParts[rootParts.length - 1] : "/" });
+  rootButton.onclick = () => { load(data.root).catch(() => {}); };
+  crumbs.append(rootButton);
+  const relative = data.path === data.root ? "" : String(data.path || "").slice(String(data.root || "").length).replace(/^\/+/, "");
+  let accumulated = data.root;
+  for (const part of relative ? relative.split("/") : []) {
+    accumulated = joinPath(accumulated, part);
+    const target = accumulated;
+    const button = el("button", { type: "button", class: "crumb", text: part });
+    button.onclick = () => { load(target).catch(() => {}); };
+    crumbs.append(button);
+  }
   document.getElementById("picker-up").disabled = !data.parent;
   const list = document.getElementById("picker-list");
   list.innerHTML = "";
@@ -61,6 +78,9 @@ function render() {
   document.getElementById("picker-choose-file").hidden = isDir;
   document.getElementById("picker-choose-file").disabled = !(state.selected && state.selected.type === "file");
   document.getElementById("picker-new-row").hidden = !state.config.allowNewSubdir;
+  document.getElementById("picker-hint").textContent = state.config.allowNewSubdir
+    ? "可选已有目录或填新子目录名；非空目录提交时会要求确认"
+    : (isDir ? "只能选择允许根目录内的目录" : "只能选择允许根目录内的文件");
 }
 
 function chooseFile() {

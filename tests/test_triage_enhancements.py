@@ -191,11 +191,14 @@ def test_server_origin_csrf_bootstrap_csp_and_limits(tmp_path: Path):
         cookie = "sieve_session=tok"
         status, _, headers = _req(server, "GET", "/", auth=False, headers={"Cookie": cookie})
         assert status == 303 and headers["location"] == "/app"
-        status, raw, headers = _req(server, "GET", "/review", auth=False, headers={"Cookie": cookie})
+        status, raw, headers = _req(server, "GET", "/app", auth=False, headers={"Cookie": cookie})
         assert status == 200
         csp = headers["content-security-policy"]
         assert "script-src 'self'" in csp and "unsafe-inline" not in csp.split("script-src")[1]
-        assert b"/static/workbench.js" in raw and "批量".encode("utf-8") in raw
+        assert b"/static/app.js" in raw
+        status, raw, headers = _req(server, "GET", "/static/pages/review-workbench.js", auth=False, headers={"Cookie": cookie})
+        assert status == 200 and "批量".encode("utf-8") in raw
+        assert "unsafe-inline" not in headers["content-security-policy"].split("script-src")[1]
     finally:
         server.shutdown()
         server.server_close()

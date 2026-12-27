@@ -2,6 +2,7 @@ import { api, formatError } from "../api.js";
 import { el, textValue, boolValue } from "../dom.js";
 import { openPicker } from "../picker.js";
 import { jobTracker, renderJobBox } from "../jobs.js";
+import { setDirty } from "../router.js";
 
 export default {
   title: "扫描",
@@ -11,8 +12,8 @@ export default {
         <h2>扫描</h2>
         <div class="grid2">
           <label class="field" data-cli-option="root"><span>扫描目录</span><div class="row"><input id="scan-root" class="grow" placeholder="/path/to/images"><button type="button" data-pick="scan-root" data-mode="dir">浏览</button></div></label>
-          <label class="field" data-cli-option="-o"><span>输出目录（可选）</span><div class="row"><input id="scan-out" class="grow" placeholder="留空自动生成 triage-out/<job>"><button type="button" data-pick="scan-out" data-mode="dir" data-new="1">浏览</button></div></label>
-          <label class="field" data-cli-option="--config"><span>TOML 配置（可选）</span><div class="row"><input id="scan-config" class="grow" placeholder="sieve.toml"><button type="button" data-pick="scan-config" data-mode="file" data-ext="toml">浏览</button></div></label>
+          <label class="field" data-cli-option="-o"><span>输出目录（可选）</span><div class="row"><input id="scan-out" class="grow" placeholder="留空自动生成 triage-out/<job>"><button type="button" data-pick="scan-out" data-mode="dir" data-new="1">浏览</button><button type="button" data-pick-clear="scan-out">清空</button></div></label>
+          <label class="field" data-cli-option="--config"><span>TOML 配置（可选）</span><div class="row"><input id="scan-config" class="grow" placeholder="sieve.toml"><button type="button" data-pick="scan-config" data-mode="file" data-ext="toml">浏览</button><button type="button" data-pick-clear="scan-config">清空</button></div></label>
         </div>
         <div class="row">
           <label class="check" data-cli-option="--only-failed"><input id="scan-only-failed" type="checkbox"> 仅输出 reject/review</label>
@@ -25,6 +26,7 @@ export default {
         <div id="scan-config-result"></div>
         <div id="scan-error" class="error"></div>
         <div id="scan-job" class="card"></div>
+        <div class="row"><button type="button" id="use-report" hidden>用此报告预览采集</button></div>
       </section>`;
     const pickerConfig = { mode: "dir" };
     root.querySelectorAll("[data-pick]").forEach((button) => {
@@ -34,15 +36,28 @@ export default {
         allowNewSubdir: button.dataset.new === "1",
       }));
     });
-    let currentJobId = localStorage.getItem("sieveJob:scan") || "";
+    root.querySelectorAll("[data-pick-clear]").forEach((button) => button.addEventListener("click", () => {
+      const input = root.querySelector(`#${button.dataset.pickClear}`);
+      if (input) { input.value = ""; input.focus(); }
+    }));
+    let currentJobId = localStorage.getItem("sieveJob:scan") || localStorage.getItem("sieveJob") || "";
+    let currentJob = null;
     const jobBox = root.querySelector("#scan-job");
     const errorBox = root.querySelector("#scan-error");
+    const useReport = root.querySelector("#use-report");
     let unsubscribe = null;
+    function showUseReport(job) {
+      currentJob = job || null;
+      useReport.hidden = !(job && job.status === "done" && job.report_path);
+    }
     function listen(jobId) {
       if (unsubscribe) unsubscribe();
       currentJobId = jobId;
       localStorage.setItem("sieveJob:scan", jobId);
-      unsubscribe = jobTracker.track(jobId, (job, error) => renderJobBox(jobBox, job, error));
+      unsubscribe = jobTracker.track(jobId, (job, error) => {
+        renderJobBox(jobBox, job, error);
+        showUseReport(job);
+      });
     }
     if (currentJobId) listen(currentJobId);
     root.querySelector("#scan-preview-config").addEventListener("click", async () => {
@@ -76,7 +91,13 @@ export default {
         errorBox.textContent = formatError(error);
       }
     }
+    useReport.addEventListener("click", () => {
+      if (!currentJob || !currentJob.report_path) return;
+      setDirty(false);
+      location.hash = `#/collect?report=${encodeURIComponent(currentJob.report_path)}`;
+    });
     root.querySelector("#scan-start").addEventListener("click", () => {
+      showUseReport(null);
       const payload = { root: textValue("scan-root"), only_failed: boolValue("scan-only-failed"), quiet: boolValue("scan-quiet") };
       if (textValue("scan-out")) payload.out = textValue("scan-out");
       if (textValue("scan-config")) payload.config = textValue("scan-config");

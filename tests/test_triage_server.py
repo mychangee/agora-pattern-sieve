@@ -90,11 +90,12 @@ def test_auth_host_headers_and_page(tmp_path: Path):
         assert status == 401
         status, raw, headers = request(server, "GET", "/", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 303 and headers.get("location") == "/app"
-        status, raw, headers = request(server, "GET", "/review", auth=False, headers={"Cookie": "sieve_session=tok"})
-        assert status == 200 and "审阅工作台".encode() in raw
-        assert b"/static/workbench.js" in raw and b'name="csrf-token"' in raw
+        status, raw, headers = request(server, "GET", "/app", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 200 and b"/static/app.js" in raw and b'name="csrf-token"' in raw
         csp = headers.get("content-security-policy", "")
         assert "script-src 'self'" in csp and "nonce-" not in csp
+        status, _, _ = request(server, "GET", "/review", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 404
         status, _, _ = request(server, "GET", "/api/state", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 200
 

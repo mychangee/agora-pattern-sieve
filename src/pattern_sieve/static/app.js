@@ -30,10 +30,10 @@ window.addEventListener("sieve:conflict", (event) => {
 });
 document.getElementById("conflict-reload").addEventListener("click", () => location.reload());
 document.addEventListener("input", (event) => {
-  if (event.target && event.target.closest && event.target.closest("#page")) setDirty(true);
+  if (event.target && event.target.closest && event.target.closest("#page") && !event.target.closest("[data-no-form-state]")) setDirty(true);
 });
 document.addEventListener("change", (event) => {
-  if (event.target && event.target.closest && event.target.closest("#page")) setDirty(true);
+  if (event.target && event.target.closest && event.target.closest("#page") && !event.target.closest("[data-no-form-state]")) setDirty(true);
 });
 initPicker();
 initRouter(pageContainer);

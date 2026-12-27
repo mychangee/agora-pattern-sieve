@@ -87,11 +87,15 @@ def test_app_shell_static_bootstrap_and_auth(tmp_path: Path):
         assert "sieve_session=tok" in headers["set-cookie"]
         status, _, headers = req(server, "GET", "/", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 303 and headers["location"] == "/app"
-        status, root_raw, _ = req(server, "GET", "/review", auth=False, headers={"Cookie": "sieve_session=tok"})
-        assert status == 200 and b"/static/workbench.js" in root_raw and b'name="csrf-token"' in root_raw
+        status, _, _ = req(server, "GET", "/review", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 404
+        status, _, _ = req(server, "GET", "/review?token=tok", auth=False)
+        assert status == 401
         status, _, _ = req(server, "GET", "/legacy", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 404
         status, _, _ = req(server, "GET", "/static/legacy-workbench.html", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 404
+        status, _, _ = req(server, "GET", "/static/workbench.html", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 404
         status, raw, headers = req(server, "GET", "/app", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 200
@@ -102,13 +106,15 @@ def test_app_shell_static_bootstrap_and_auth(tmp_path: Path):
         status, raw, headers = req(server, "GET", "/static/app.js", auth=False, headers={"Cookie": "sieve_session=tok"})
         assert status == 200 and b"registerRoute" in raw
         assert headers["content-type"].startswith("text/javascript")
-        status, raw, headers = req(server, "GET", "/review", auth=False, headers={"Cookie": "sieve_session=tok"})
-        assert status == 200 and b'name="csrf-token"' in raw and b'/static/workbench.js' in raw
-        assert b"<script>" not in raw
-        assert "script-src 'self'" in headers["content-security-policy"]
-        assert "frame-ancestors 'self'" in headers["content-security-policy"]
-        status, raw, _ = req(server, "GET", "/static/workbench.js", auth=False, headers={"Cookie": "sieve_session=tok"})
-        assert status == 200 and b"function loadItems" in raw
+        status, raw, headers = req(server, "GET", "/static/pages/review-workbench.js", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 200 and b"mountReviewWorkbench" in raw
+        assert headers["content-type"].startswith("text/javascript")
+        status, raw, _ = req(server, "GET", "/static/review-workbench.css", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 200 and b".review-workbench" in raw
+        status, _, _ = req(server, "GET", "/static/workbench.js", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 404
+        status, _, _ = req(server, "GET", "/static/workbench.css", auth=False, headers={"Cookie": "sieve_session=tok"})
+        assert status == 404
         status, _, _ = req(server, "GET", "/static/app.js", auth=False)
         assert status == 401
         status, _, _ = req(server, "GET", "/static/..%2F..%2F__init__.py")

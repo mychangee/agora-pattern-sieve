@@ -45,12 +45,13 @@ function markFieldErrors(fieldErrors) {
 }
 
 export async function api(path, options = {}) {
-  const headers = Object.assign({}, options.headers || {});
-  if (options.method && options.method.toUpperCase() !== "GET") {
+  const { silentConflict = false, ...fetchOptions } = options;
+  const headers = Object.assign({}, fetchOptions.headers || {});
+  if (fetchOptions.method && fetchOptions.method.toUpperCase() !== "GET") {
     headers["Content-Type"] = headers["Content-Type"] || "application/json";
     headers["X-CSRF-Token"] = csrfToken();
   }
-  const response = await fetch(path, Object.assign({}, options, { headers }));
+  const response = await fetch(path, Object.assign({}, fetchOptions, { headers }));
   let data = {};
   try { data = await response.json(); } catch (err) { data = {}; }
   if (!response.ok || data.ok === false) {
@@ -62,7 +63,7 @@ export async function api(path, options = {}) {
       exitCode: data.exit_code ?? 2,
     });
     if (error.fieldErrors && Object.keys(error.fieldErrors).length) markFieldErrors(error.fieldErrors);
-    if (response.status === 409) window.dispatchEvent(new CustomEvent("sieve:conflict", { detail: { message: error.message, code: error.code } }));
+    if (response.status === 409 && !silentConflict) window.dispatchEvent(new CustomEvent("sieve:conflict", { detail: { message: error.message, code: error.code } }));
     if (response.status === 401) window.dispatchEvent(new CustomEvent("sieve:unauthorized"));
     throw error;
   }

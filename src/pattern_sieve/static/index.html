@@ -6,6 +6,7 @@
   <meta name="csrf-token" content="__CSRF_TOKEN__">
   <title>pattern-sieve 工作台</title>
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/review-workbench.css">
 </head>
 <body>
 <div id="app">
@@ -40,20 +41,24 @@
   </div>
   <div class="row">
     <button type="button" id="picker-up">上一级</button>
-    <span id="picker-path" class="muted grow"></span>
+    <span id="picker-crumbs" class="row"></span>
     <button type="button" id="picker-refresh">刷新</button>
     <label class="muted"><input id="picker-hidden" type="checkbox"> 隐藏文件</label>
   </div>
+  <div id="picker-path" class="muted"></div>
   <div class="row">
     <input id="picker-jump" class="grow" placeholder="粘贴路径后回车前往">
     <button type="button" id="picker-go">前往</button>
   </div>
   <div id="picker-error" class="error"></div>
   <div id="picker-list" class="picker-list"></div>
+  <div id="picker-truncated" class="muted" hidden>目录项过多，只显示前 2000 项；可粘贴路径直接前往。</div>
   <div class="row" id="picker-new-row" hidden>
     <input id="picker-new-name" placeholder="新建子目录名（单个路径段）">
+    <span class="muted">或选择已有目录</span>
   </div>
   <div class="row end">
+    <span id="picker-hint" class="muted"></span>
     <button type="button" id="picker-choose-dir" class="primary">选择当前目录</button>
     <button type="button" id="picker-choose-file" class="primary" hidden>选择此文件</button>
     <button type="button" id="picker-cancel">取消</button>

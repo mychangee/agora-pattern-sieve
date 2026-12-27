@@ -1,6 +1,7 @@
 import { api, formatError } from "../api.js";
 import { el, textValue, boolValue, table } from "../dom.js";
 import { openPicker } from "../picker.js";
+import { mountReviewWorkbench } from "./review-workbench.js";
 
 function pickerButtons(root) {
   root.querySelectorAll("[data-pick]").forEach((button) => button.addEventListener("click", () => openPicker(button.dataset.pick, { mode: button.dataset.mode, exts: button.dataset.ext ? button.dataset.ext.split(",") : null, allowNewSubdir: button.dataset.new === "1" })));
@@ -14,11 +15,11 @@ export default {
         <button type="button" class="primary" data-review-view="workbench">审阅工作台</button>
         <button type="button" data-review-view="tools">CLI 工具</button>
       </div>
-      <iframe id="review-workbench-frame" class="workbench-frame" src="/review" title="审阅工作台"></iframe>
+      <div id="review-workbench" class="review-workbench" data-no-form-state></div>
       <div id="review-tools" hidden>
       <section class="card">
         <h2>审阅与标注</h2>
-        <p>日常标注、批量选择、冲突处理、快捷键与撤销在 <a href="/" target="_blank">审阅工作台</a>。下面是 CLI 等价工具表单，操作当前 served root。</p>
+        <p>日常标注、批量选择、冲突处理、快捷键与撤销在上方“审阅工作台”页签。下面是 CLI 等价工具表单，操作当前 served root。</p>
         <div class="muted">当前 served root：<span id="t12-root">加载中…</span></div>
       </section>
       <section class="card" data-cli-command="triage export-labels">
@@ -109,9 +110,10 @@ export default {
       </section>
       </div>`;
     pickerButtons(root);
+    const cleanupWorkbench = mountReviewWorkbench(root.querySelector("#review-workbench"));
     root.querySelectorAll("[data-review-view]").forEach((button) => button.addEventListener("click", () => {
       const showWorkbench = button.dataset.reviewView === "workbench";
-      root.querySelector("#review-workbench-frame").hidden = !showWorkbench;
+      root.querySelector("#review-workbench").hidden = !showWorkbench;
       root.querySelector("#review-tools").hidden = showWorkbench;
       root.querySelectorAll("[data-review-view]").forEach((item) => item.classList.toggle("primary", item === button));
     }));
@@ -140,5 +142,6 @@ export default {
     root.querySelector("#undo-refresh").addEventListener("click", loadActions);
     root.querySelector("#undo-run").addEventListener("click", () => run("undo", () => api("/api/triage/undo", { method: "POST", body: JSON.stringify({ action_id: textValue("undo-action") || null }) })));
     loadActions();
+    return () => { if (typeof cleanupWorkbench === "function") cleanupWorkbench(); };
   },
 };

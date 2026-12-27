@@ -12,7 +12,6 @@ from ..service_triage import list_actions
 from .middleware import WebContext, WebResponse, html_escape, route
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
-WORKBENCH_CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'self'"
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -32,22 +31,6 @@ def app_shell(ctx: WebContext) -> WebResponse:
         body=text.encode("utf-8"),
         content_type="text/html; charset=utf-8",
         headers={"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'"},
-    )
-
-
-def workbench_document(token: str) -> str:
-    page = STATIC_DIR / "workbench.html"
-    if not page.is_file():
-        raise ServiceError("审阅工作台页面缺失", code="not_found")
-    return page.read_text(encoding="utf-8").replace("__CSRF_TOKEN__", html_escape(token))
-
-
-@route("GET", "/review", name="review-workbench")
-def review_workbench(ctx: WebContext) -> WebResponse:
-    return WebResponse(
-        body=workbench_document(ctx.server.token).encode("utf-8"),
-        content_type="text/html; charset=utf-8",
-        headers={"Content-Security-Policy": WORKBENCH_CSP},
     )
 
 

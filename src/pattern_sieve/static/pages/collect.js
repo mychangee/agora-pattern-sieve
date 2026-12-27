@@ -4,13 +4,13 @@ import { openPicker } from "../picker.js";
 
 export default {
   title: "候选采集",
-  render(root) {
+  render(root, params = {}) {
     root.innerHTML = `
       <section class="card" data-cli-command="collect">
         <h2>候选采集</h2>
         <div class="grid2">
-          <label class="field" data-cli-option="report"><span>report.json（undo 时可空）</span><div class="row"><input id="col-report" class="grow"><button type="button" data-pick="col-report" data-mode="file" data-ext="json">浏览</button></div></label>
-          <label class="field" data-cli-option="--to"><span>annotation 目录（可选，默认 served root）</span><div class="row"><input id="col-to" class="grow"><button type="button" data-pick="col-to" data-mode="dir">浏览</button></div></label>
+          <label class="field" data-cli-option="report"><span>report.json（undo 时可空）</span><div class="row"><input id="col-report" class="grow"><button type="button" data-pick="col-report" data-mode="file" data-ext="json">浏览</button><button type="button" data-pick-clear="col-report">清空</button></div></label>
+          <label class="field" data-cli-option="--to"><span>annotation 目录（可选，默认 served root）</span><div class="row"><input id="col-to" class="grow"><button type="button" data-pick="col-to" data-mode="dir">浏览</button><button type="button" data-pick-clear="col-to">清空</button></div></label>
         </div>
         <div class="grid2">
           <label class="field" data-cli-option="--count"><span>count</span><input id="col-count" type="number" value="30" min="1"></label>
@@ -32,6 +32,11 @@ export default {
         <div id="col-result"></div>
       </section>`;
     root.querySelectorAll("[data-pick]").forEach((button) => button.addEventListener("click", () => openPicker(button.dataset.pick, { mode: button.dataset.mode, exts: button.dataset.ext ? button.dataset.ext.split(",") : null })));
+    root.querySelectorAll("[data-pick-clear]").forEach((button) => button.addEventListener("click", () => {
+      const input = root.querySelector(`#${button.dataset.pickClear}`);
+      if (input) { input.value = ""; input.focus(); }
+    }));
+    if (params.report) root.querySelector("#col-report").value = params.report;
     const errorBox = root.querySelector("#col-error");
     const resultBox = root.querySelector("#col-result");
     function basePayload() {
@@ -47,15 +52,24 @@ export default {
       if (numberValue("col-max-bytes") != null) payload.max_bytes = numberValue("col-max-bytes");
       return payload;
     }
-    function renderResult(data) {
+    function renderResult(payload) {
+      const data = payload.result || payload;
       const selected = data.selected || data.items || [];
-      resultBox.replaceChildren(el("pre", { text: JSON.stringify(data, null, 2) }));
+      const parts = [];
+      if (data.total_candidates != null) parts.push(`候选 ${data.total_candidates}`);
+      if (selected.length) parts.push(`选中 ${selected.length}`);
+      if (data.copied) parts.push(`已复制 ${data.copied.length}`);
+      if (data.moved) parts.push(`已移动 ${data.moved.length}`);
+      if (data.batch) parts.push(`批次 ${data.batch}`);
+      resultBox.replaceChildren(el("div", { class: "muted", text: parts.join("，") || "完成" }), el("pre", { text: JSON.stringify(data, null, 2) }));
       if (data.batch) root.querySelector("#col-batch").value = data.batch;
     }
-    root.querySelector("#col-preview").addEventListener("click", async () => {
+    async function runPreview() {
       errorBox.textContent = "";
       try { renderResult(await api("/api/collect/preview", { method: "POST", body: JSON.stringify(basePayload()) })); } catch (error) { errorBox.textContent = formatError(error); }
-    });
+    }
+    root.querySelector("#col-preview").addEventListener("click", runPreview);
+    if (params.report) runPreview();
     root.querySelector("#col-commit").addEventListener("click", async () => {
       errorBox.textContent = "";
       if (!boolValue("col-yes")) { errorBox.textContent = "请先勾选 yes 确认"; return; }

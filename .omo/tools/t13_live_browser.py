@@ -123,13 +123,11 @@ def main() -> int:
                 path = EVIDENCE / f"t13-live-{route}.png"
                 page.screenshot(path=str(path))
                 shots.append(path.name)
-            # /app#/review iframe workbench
+            # native review workbench
             page.goto(f"http://127.0.0.1:{port}/app#/review", wait_until="domcontentloaded")
-            frame = page.frame_locator("#review-workbench-frame")
-            expect(frame.locator("#items .card").first).to_be_visible(timeout=10000)
-            # static /review workbench (iframe target)
-            page.goto(f"http://127.0.0.1:{port}/review", wait_until="domcontentloaded")
-            expect(page.locator("#items .card").first).to_be_visible(timeout=10000)
+            expect(page.locator("#review-workbench #items .card").first).to_be_visible(timeout=10000)
+            expect(page.locator("iframe")).to_have_count(0)
+            expect(page.locator("#picker-dialog")).to_have_count(1)
             path = EVIDENCE / "t13-live-workbench.png"
             page.screenshot(path=str(path))
             shots.append(path.name)
@@ -176,7 +174,7 @@ def main() -> int:
         "page_errors": errors,
         "console_errors": console_errors,
         "screenshots": shots,
-        "checks": ["7 pages load", "static /review workbench", "scan default out blank", "scan config preview", "models list missing", "apply preview+commit", "prompt compare"],
+        "checks": ["7 pages load", "native review workbench", "scan default out blank", "scan config preview", "models list missing", "apply preview+commit", "prompt compare"],
     }
     (EVIDENCE / "t13-live-results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     lines = [

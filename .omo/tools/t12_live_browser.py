@@ -378,8 +378,11 @@ class FixtureServer:
                 return
         raise AssertionError(f"server 未在 {timeout}s 内输出 token URL：\n" + "\n".join(self.lines))
 
-    def navigate_url(self, route: str) -> str:
-        return f"{self.base_url}/{route}?token={self.token}"
+    def token_url(self) -> str:
+        return f"{self.base_url}/app?token={self.token}"
+
+    def page_url(self, route: str) -> str:
+        return f"{self.base_url}/app#/{route}"
 
     def stop(self) -> None:
         if self.proc is None:
@@ -498,8 +501,13 @@ def new_page(browser, server: FixtureServer, state: ScenarioState, *, token_url:
 
     page.on("response", on_response)
     if token_url:
-        page.goto(server.navigate_url(route), wait_until="domcontentloaded")
-        expect(page.locator("#state-info")).to_contain_text("张", timeout=10000)
+        page.goto(server.token_url(), wait_until="domcontentloaded")
+        page.evaluate("(route) => { location.hash = '#/' + route; }", route)
+        expect(page.locator("#nav")).to_be_visible(timeout=10000)
+        if route == "review":
+            expect(page.locator("#review-workbench #state-info")).to_contain_text("张", timeout=10000)
+        else:
+            expect(page.locator("#page h2")).to_be_visible(timeout=10000)
     return context, page
 
 
@@ -508,6 +516,13 @@ def shot(page, state: ScenarioState, name: str) -> None:
     path = EVIDENCE / f"{OUTPUT_PREFIX}{name}.png"
     page.screenshot(path=str(path))
     state.screenshots.append(path.name)
+
+
+def wait_revision(page, revision: str) -> None:
+    page.wait_for_function(
+        "(rev) => { const node = document.querySelector('#review-workbench'); return node && node.dataset.revision === rev; }",
+        arg=revision,
+    )
 
 
 def rows_by_name(store: TriageStore) -> dict[str, dict[str, str]]:
@@ -555,8 +570,8 @@ def scenario_auth(ctx, scratch: Path, server: FixtureServer, state: ScenarioStat
 
     current = page.url.split("?")[0].rstrip("/")
     assert "token=" not in page.url
-    assert current == server.base_url.rstrip("/") + "/review"
-    expect(page.locator("h1")).to_contain_text("审阅工作台")
+    assert current == server.base_url.rstrip("/") + "/app#/review"
+    expect(page.locator("#review-workbench h1")).to_contain_text("审阅工作台")
     expect(page.locator("#items .card").first).to_be_visible()
     cookies = state.context.cookies()
     cookie = next((item for item in cookies if item["name"] == "sieve_session"), None)
@@ -610,7 +625,7 @@ def scenario_single(ctx, scratch: Path, server: FixtureServer, state: ScenarioSt
     card.locator("input.note").fill("备注 A")
     card.locator("input.note").press("Tab")
     assert_labels(store, "img-001.png", note="备注 A")
-    page.wait_for_function("(rev) => typeof REVISION !== 'undefined' && REVISION === rev", arg=store.load_labels().revision)
+    wait_revision(page, store.load_labels().revision)
     card.locator(".name").click()
     page.keyboard.press("g")
     assert_labels(store, "img-001.png", label="good")
@@ -717,17 +732,17 @@ def scenario_collect(ctx, scratch: Path, server: FixtureServer, state: ScenarioS
     from playwright.sync_api import expect
 
     store = ctx["store"]
-    page.locator('button[data-tab="collect"]').click()
-    page.locator("#report-path").fill(str(scratch / "report.json"))
-    page.locator("#count").fill("3")
-    page.locator("#strategy").select_option("boundary")
-    page.locator("#preview-btn").click()
-    expect(page.locator("#collect-result")).to_contain_text("候选 5")
-    expect(page.locator("#collect-result .list-item")).to_have_count(3)
+    page.locator("#col-report").fill(str(scratch / "report.json"))
+    page.locator("#col-count").fill("3")
+    page.locator("#col-strategy").select_option("boundary")
+    page.locator("#col-preview").click()
+    expect(page.locator("#col-result")).to_contain_text("候选 5")
+    expect(page.locator("#col-result")).to_contain_text("选中 3")
+    page.locator("#col-yes").check()
     state.expect_dialog("确认复制候选图片", accept=True)
-    page.locator("#commit-btn").click()
-    expect(page.locator("#collect-result")).to_contain_text("已复制批次")
-    batch = page.locator("#undo-batch").input_value()
+    page.locator("#col-commit").click()
+    expect(page.locator("#col-result")).to_contain_text("已复制 3")
+    batch = page.locator("#col-batch").input_value()
     assert batch
     rows = rows_by_name(store)
     pool_rows = [row for row in rows.values() if row["split"] == "pool"]
@@ -736,9 +751,9 @@ def scenario_collect(ctx, scratch: Path, server: FixtureServer, state: ScenarioS
     for row in pool_rows:
         assert (scratch / "annotation" / "images" / row["filename"]).is_file()
     shot(page, state, "collect")
-    state.expect_dialog("确认撤销批次", accept=True)
-    page.locator("#collect-undo-btn").click()
-    expect(page.locator("#collect-result")).to_contain_text('"moved"')
+    state.expect_dialog("确认撤销该批次", accept=True)
+    page.locator("#col-undo-run").click()
+    expect(page.locator("#col-result")).to_contain_text("已移动 3")
     wait_for(lambda: not any(row["split"] == "pool" for row in rows_by_name(store).values()), message="collect undo 行未移除")
     quarantine = scratch / "annotation" / "meta" / "collect-undo" / batch
     quarantined = list(quarantine.glob("*.png"))
@@ -753,7 +768,7 @@ def scenario_conflicts(ctx, scratch: Path, server: FixtureServer, state: Scenari
     root = scratch / "annotation"
     labels_path = root / "labels.tsv"
     old_revision = store.load_labels().revision
-    page.wait_for_function("(rev) => typeof REVISION !== 'undefined' && REVISION === rev", arg=old_revision)
+    wait_revision(page, old_revision)
     labels_path.write_text(labels_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     state.expect_http("409")
     state.expect_dialog("labels.tsv 已被外部修改", accept=True)
@@ -762,7 +777,7 @@ def scenario_conflicts(ctx, scratch: Path, server: FixtureServer, state: Scenari
     expected_revision = store.load_labels().revision
     page.locator("#reload").click()
     expect(page.locator("#state-info")).to_contain_text("张")
-    page.wait_for_function("(rev) => typeof REVISION !== 'undefined' && REVISION === rev", arg=expected_revision)
+    wait_revision(page, expected_revision)
     click_card_act(page, "img-001.png", "bad")
     assert_labels(store, "img-001.png", label="bad")
     expect(page.locator('.card[data-filename="img-001.png"] .badge').first).to_have_text("bad")
@@ -827,31 +842,31 @@ def scenario_triage_mismatch(ctx, scratch: Path, server: FixtureServer, state: S
 def scenario_jobs(ctx, scratch: Path, server: FixtureServer, state: ScenarioState, page) -> None:
     from playwright.sync_api import expect
 
-    page.locator('button[data-tab="collect"]').click()
     page.locator("#scan-root").fill(str(scratch / "scan-small"))
     page.locator("#scan-config").fill(str(scratch / "config.toml"))
     page.locator("#scan-out").fill(str(scratch / "out-small"))
     page.locator("#scan-start").click()
-    expect(page.locator("#job-status")).to_contain_text("done", timeout=20000)
-    expect(page.locator("#job-detail")).to_contain_text("报告：")
+    expect(page.locator("#scan-job")).to_contain_text("done", timeout=20000)
+    expect(page.locator("#scan-job")).to_contain_text("报告：")
     assert (scratch / "out-small" / "report.json").is_file()
     shot(page, state, "scan-done")
+    expect(page.locator("#use-report")).to_be_visible()
     page.locator("#use-report").click()
-    expect(page.locator("#collect-result")).to_contain_text("候选 3")
-    assert page.locator("#report-path").input_value().endswith("out-small/report.json")
+    expect(page.locator("#col-report")).to_have_value(str((scratch / "out-small" / "report.json").resolve()))
+    expect(page.locator("#col-result")).to_contain_text("候选 3")
+    page.goto(server.page_url("scan"), wait_until="domcontentloaded")
     page.reload(wait_until="domcontentloaded")
-    page.locator('button[data-tab="collect"]').click()
-    expect(page.locator("#job-status")).to_contain_text("done", timeout=10000)
-    expect(page.locator("#job-detail")).to_contain_text("out-small/report.json")
+    expect(page.locator("#scan-job")).to_contain_text("done", timeout=10000)
+    expect(page.locator("#scan-job")).to_contain_text("out-small/report.json")
 
     page.locator("#scan-root").fill(str(scratch / "scan-big"))
     page.locator("#scan-out").fill(str(scratch / "out-big"))
     page.locator("#scan-config").fill("")
     page.locator("#scan-start").click()
-    expect(page.locator("#job-status")).to_contain_text("running", timeout=10000)
+    expect(page.locator("#scan-job")).to_contain_text("running", timeout=10000)
     shot(page, state, "scan-running")
     page.locator("#scan-cancel").click()
-    expect(page.locator("#job-status")).to_contain_text("cancelled", timeout=20000)
+    expect(page.locator("#scan-job")).to_contain_text("cancelled", timeout=20000)
     jobs_dir = scratch / "annotation" / "meta" / "jobs"
     latest = max(jobs_dir.glob("*.json"), key=lambda path: path.stat().st_mtime_ns)
     job = json.loads(latest.read_text(encoding="utf-8"))
@@ -864,7 +879,7 @@ def scenario_jobs(ctx, scratch: Path, server: FixtureServer, state: ScenarioStat
     state.expect_http("409")
     state.expect_dialog("输出目录已存在且非空", accept=True)
     page.locator("#scan-start").click()
-    expect(page.locator("#job-status")).to_contain_text("done", timeout=20000)
+    expect(page.locator("#scan-job")).to_contain_text("done", timeout=20000)
     assert (scratch / "occupied" / "old.txt").read_text(encoding="utf-8") == "keep me\n"
     assert (scratch / "occupied" / "report.json").is_file()
 
@@ -873,8 +888,7 @@ def scenario_picker(ctx, scratch: Path, server: FixtureServer, state: ScenarioSt
     from playwright.sync_api import expect
 
     state.expect_http("400")
-    page.locator('button[data-tab="collect"]').click()
-    page.locator('[data-picker="scan-root"]').click()
+    page.locator('[data-pick="scan-root"]').click()
     dialog = page.locator("#picker-dialog")
     expect(dialog).to_be_visible()
     page.locator("#picker-jump").fill(str(scratch / "scan-dir"))
@@ -896,21 +910,21 @@ def scenario_picker(ctx, scratch: Path, server: FixtureServer, state: ScenarioSt
     expect(page.locator("#picker-path")).to_have_text(str((scratch / "pick").resolve()))
     page.locator("#picker-cancel").click()
     expect(dialog).not_to_be_visible()
-    page.locator('[data-picker="scan-root"]').click()
+    page.locator('[data-pick="scan-root"]').click()
     state.expect_http("403")
     page.locator("#picker-jump").fill("/tmp/opencode")
     page.locator("#picker-go").click()
     expect(page.locator("#picker-error")).to_contain_text("不在允许的根目录内")
     page.locator("#picker-cancel").click()
 
-    page.locator('[data-picker="scan-root"]').click()
+    page.locator('[data-pick="scan-root"]').click()
     page.locator("#picker-jump").fill(str(scratch / "scan-dir"))
     page.locator("#picker-jump").press("Enter")
     expect(page.locator("#picker-path")).to_have_text(str((scratch / "scan-dir").resolve()))
     page.locator("#picker-choose-dir").click()
     assert page.locator("#scan-root").input_value() == str((scratch / "scan-dir").resolve())
-    page.locator('[data-picker-clear="scan-out"]').click()
-    page.locator('[data-picker="scan-out"]').click()
+    page.locator('[data-pick-clear="scan-out"]').click()
+    page.locator('[data-pick="scan-out"]').click()
     page.locator("#picker-jump").fill(str(scratch))
     page.locator("#picker-jump").press("Enter")
     expect(page.locator("#picker-path")).to_have_text(str(scratch.resolve()))
@@ -918,7 +932,9 @@ def scenario_picker(ctx, scratch: Path, server: FixtureServer, state: ScenarioSt
     page.locator("#picker-choose-dir").click()
     assert page.locator("#scan-out").input_value() == str((scratch / "new-out").resolve())
 
-    page.locator('[data-picker="report-path"]').click()
+    page.goto(server.page_url("collect"), wait_until="domcontentloaded")
+    expect(page.locator("#col-report")).to_be_visible()
+    page.locator('[data-pick="col-report"]').click()
     page.locator("#picker-jump").fill(str(scratch / "files"))
     page.locator("#picker-jump").press("Enter")
     expect(page.locator("#picker-path")).to_have_text(str((scratch / "files").resolve()))
@@ -928,25 +944,27 @@ def scenario_picker(ctx, scratch: Path, server: FixtureServer, state: ScenarioSt
     page.locator("#picker-list .picker-entry", has_text="report.json").click()
     expect(page.locator("#picker-choose-file")).to_be_enabled()
     page.locator("#picker-choose-file").click()
-    assert page.locator("#report-path").input_value() == str((scratch / "files" / "report.json").resolve())
-    page.locator('[data-picker-clear="report-path"]').click()
-    assert page.locator("#report-path").input_value() == ""
-    page.locator('[data-picker="report-path"]').click()
+    assert page.locator("#col-report").input_value() == str((scratch / "files" / "report.json").resolve())
+    page.locator('[data-pick-clear="col-report"]').click()
+    assert page.locator("#col-report").input_value() == ""
+    page.locator('[data-pick="col-report"]').click()
     expect(page.locator("#picker-path")).to_have_text(str((scratch / "files").resolve()))
     page.locator("#picker-cancel").click()
 
+    page.goto(server.page_url("scan"), wait_until="domcontentloaded")
+    expect(page.locator("#scan-config")).to_be_visible()
     page.locator("#scan-config").fill(str(scratch / "files" / "config.toml"))
-    page.locator('[data-picker="scan-config"]').click()
+    page.locator('[data-pick="scan-config"]').click()
     expect(page.locator("#picker-path")).to_have_text(str((scratch / "files").resolve()))
     expect(page.locator("#picker-list")).to_contain_text("config.toml")
     expect(page.locator("#picker-list")).not_to_contain_text("report.json")
     expect(page.locator("#picker-choose-file")).to_be_enabled()
     page.locator("#picker-choose-file").click()
     assert page.locator("#scan-config").input_value() == str((scratch / "files" / "config.toml").resolve())
-    page.locator('[data-picker="scan-config"]').click()
+    page.locator('[data-pick="scan-config"]').click()
     page.keyboard.press("Escape")
     expect(dialog).not_to_be_visible()
-    page.locator('[data-picker="scan-root"]').click()
+    page.locator('[data-pick="scan-root"]').click()
     state.expect_http("404")
     page.locator("#picker-jump").fill(str(scratch / "missing-dir" / "x"))
     page.locator("#picker-go").click()
@@ -958,20 +976,20 @@ def scenario_picker(ctx, scratch: Path, server: FixtureServer, state: ScenarioSt
 
 
 SCENARIOS = [
-    {"name": "auth", "fixture": "annotation", "root_rel": "annotation", "func": scenario_auth},
-    {"name": "filters", "fixture": "annotation", "root_rel": "annotation", "func": scenario_filter},
-    {"name": "single", "fixture": "annotation", "root_rel": "annotation", "func": scenario_single},
-    {"name": "batch", "fixture": "annotation", "root_rel": "annotation", "func": scenario_batch},
-    {"name": "moves", "fixture": "triage", "root_rel": "triage", "func": scenario_moves},
-    {"name": "collect", "fixture": "annotation", "root_rel": "annotation", "func": scenario_collect},
-    {"name": "conflicts", "fixture": "conflict", "root_rel": "annotation", "func": scenario_conflicts},
-    {"name": "triage-mismatch", "fixture": "triage", "root_rel": "triage", "func": scenario_triage_mismatch},
-    {"name": "jobs", "fixture": "jobs", "root_rel": "annotation", "func": scenario_jobs},
-    {"name": "picker", "fixture": "fs", "root_rel": "annotation", "func": scenario_picker},
+    {"name": "auth", "fixture": "annotation", "root_rel": "annotation", "route": "review", "func": scenario_auth},
+    {"name": "filters", "fixture": "annotation", "root_rel": "annotation", "route": "review", "func": scenario_filter},
+    {"name": "single", "fixture": "annotation", "root_rel": "annotation", "route": "review", "func": scenario_single},
+    {"name": "batch", "fixture": "annotation", "root_rel": "annotation", "route": "review", "func": scenario_batch},
+    {"name": "moves", "fixture": "triage", "root_rel": "triage", "route": "review", "func": scenario_moves},
+    {"name": "collect", "fixture": "annotation", "root_rel": "annotation", "route": "collect", "func": scenario_collect},
+    {"name": "conflicts", "fixture": "conflict", "root_rel": "annotation", "route": "review", "func": scenario_conflicts},
+    {"name": "triage-mismatch", "fixture": "triage", "root_rel": "triage", "route": "review", "func": scenario_triage_mismatch},
+    {"name": "jobs", "fixture": "jobs", "root_rel": "annotation", "route": "scan", "func": scenario_jobs},
+    {"name": "picker", "fixture": "fs", "root_rel": "annotation", "route": "scan", "func": scenario_picker},
 ]
 
 
-def run_scenario(browser, template: Path, spec: dict, route: str = "review") -> dict:
+def run_scenario(browser, template: Path, spec: dict) -> dict:
     name = spec["name"]
     started = now_iso()
     t0 = time.monotonic()
@@ -1000,7 +1018,7 @@ def run_scenario(browser, template: Path, spec: dict, route: str = "review") -> 
     }
     try:
         server.start()
-        context, page = new_page(browser, server, state, route=route)
+        context, page = new_page(browser, server, state, route=spec.get("route", "review"))
         from pattern_sieve.triage import TriageStore
 
         ctx = {
@@ -1202,7 +1220,6 @@ def main() -> int:
     parser.add_argument("--keep-fixtures", action="store_true")
     parser.add_argument("--update-report", action="store_true", help="update Markdown report from results")
     parser.add_argument("--rebuild-fixtures", action="store_true")
-    parser.add_argument("--route", choices=("review",), default="review", help="workbench route to verify")
     args = parser.parse_args()
 
     browsers_path = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")
@@ -1240,7 +1257,7 @@ def main() -> int:
     OUTPUT_PREFIX = "t12-live-static-"
     results: list[dict] = []
     meta = {
-        "workbench_route": args.route,
+        "workbench_route": "app",
         "playwright_version": playwright_version,
         "chromium_executable": "",
         "browsers_path": browsers_path,
@@ -1265,7 +1282,7 @@ def main() -> int:
             meta["reuse_check"] = "共享目录已复用（单次运行）；第二次启动验证在收尾执行"
             for spec in selected:
                 print(f"== 场景 {spec['name']} ==", flush=True)
-                result = run_scenario(browser, templates[spec["fixture"]], spec, route=args.route)
+                result = run_scenario(browser, templates[spec["fixture"]], spec)
                 results.append(result)
                 print(f"   {result['status']} ({result['duration_s']}s)", flush=True)
                 if result["status"] != "passed":

@@ -266,13 +266,20 @@ def test_scan_out_not_empty_guard_direct_and_api(tmp_path: Path):
 
 def test_page_has_picker_fields_and_dialog():
     static = Path(__file__).resolve().parents[1] / "src" / "pattern_sieve" / "static"
-    html = (static / "workbench.html").read_text(encoding="utf-8")
-    script = (static / "workbench.js").read_text(encoding="utf-8")
-    for field in ("scan-root", "scan-out", "scan-config", "report-path"):
-        assert f'data-picker="{field}"' in html
+    html = (static / "index.html").read_text(encoding="utf-8")
+    picker = (static / "picker.js").read_text(encoding="utf-8")
+    scan = (static / "pages" / "scan.js").read_text(encoding="utf-8")
+    collect = (static / "pages" / "collect.js").read_text(encoding="utf-8")
     assert 'id="picker-dialog"' in html
     assert 'id="picker-list"' in html
-    assert 'data-picker-clear="scan-out"' in html
-    assert "PICKER_FIELDS" in script and "overwrite_out" in script
-    assert '<script src="/static/workbench.js"' in html
-    assert not (static / "legacy-workbench.html").exists()
+    assert 'id="picker-crumbs"' in html
+    assert 'id="picker-truncated"' in html
+    assert 'id="picker-hint"' in html
+    assert "sievePicker:" in picker
+    assert 'data-pick="scan-out"' in scan and 'data-pick-clear="scan-out"' in scan
+    assert 'id="scan-config"' in scan and 'id="scan-root"' in scan
+    assert 'data-pick="col-report"' in collect and 'data-pick-clear="col-report"' in collect
+    for name in ("workbench.html", "workbench.css", "workbench.js", "legacy-workbench.html"):
+        assert not (static / name).exists()
+    review = (static / "pages" / "review-workbench.js").read_text(encoding="utf-8")
+    assert "mountReviewWorkbench" in review

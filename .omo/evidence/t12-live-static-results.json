@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-27T02:45:15Z",
+  "generated_at": "2026-12-27T03:33:39Z",
   "environment": {
     "playwright_version": "1.66.1",
     "chromium_executable": "/home/opencode/.local/share/playwright/chromium-1260/chrome-linux64/chrome",
@@ -12,9 +12,9 @@
     {
       "name": "auth",
       "status": "passed",
-      "started_at": "2026-12-27T02:44:53Z",
-      "finished_at": "2026-12-27T02:44:54Z",
-      "duration_s": 1.005,
+      "started_at": "2026-12-27T03:33:14Z",
+      "finished_at": "2026-12-27T03:33:15Z",
+      "duration_s": 1.509,
       "error": "",
       "screenshots": [
         "t12-live-static-auth.png"
@@ -27,7 +27,7 @@
       "unexpected_dialogs": [],
       "dialogs": [],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:36439/app?token=REDACTED",
+        "工作台：http://127.0.0.1:46371/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -35,9 +35,9 @@
     {
       "name": "filters",
       "status": "passed",
-      "started_at": "2026-12-27T02:44:54Z",
-      "finished_at": "2026-12-27T02:44:55Z",
-      "duration_s": 1.788,
+      "started_at": "2026-12-27T03:33:15Z",
+      "finished_at": "2026-12-27T03:33:17Z",
+      "duration_s": 2.031,
       "error": "",
       "screenshots": [
         "t12-live-static-filters.png"
@@ -50,7 +50,7 @@
       "unexpected_dialogs": [],
       "dialogs": [],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:40733/app?token=REDACTED",
+        "工作台：http://127.0.0.1:38765/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -58,9 +58,9 @@
     {
       "name": "single",
       "status": "passed",
-      "started_at": "2026-12-27T02:44:55Z",
-      "finished_at": "2026-12-27T02:44:57Z",
-      "duration_s": 1.919,
+      "started_at": "2026-12-27T03:33:17Z",
+      "finished_at": "2026-12-27T03:33:19Z",
+      "duration_s": 1.857,
       "error": "",
       "screenshots": [
         "t12-live-static-single-label.png"
@@ -73,7 +73,7 @@
       "unexpected_dialogs": [],
       "dialogs": [],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:33331/app?token=REDACTED",
+        "工作台：http://127.0.0.1:44581/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -81,9 +81,9 @@
     {
       "name": "batch",
       "status": "passed",
-      "started_at": "2026-12-27T02:44:57Z",
-      "finished_at": "2026-12-27T02:45:00Z",
-      "duration_s": 2.989,
+      "started_at": "2026-12-27T03:33:19Z",
+      "finished_at": "2026-12-27T03:33:25Z",
+      "duration_s": 5.595,
       "error": "",
       "screenshots": [
         "t12-live-static-batch.png"
@@ -113,19 +113,17 @@
         }
       ],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:38665/app?token=REDACTED",
-        "按 Ctrl+C 停止。",
-        "----------------------------------------",
-        "Exception occurred during processing of request from ('127.0.0.1', 43670)"
+        "工作台：http://127.0.0.1:44035/app?token=REDACTED",
+        "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
     },
     {
       "name": "moves",
       "status": "passed",
-      "started_at": "2026-12-27T02:45:00Z",
-      "finished_at": "2026-12-27T02:45:02Z",
-      "duration_s": 1.398,
+      "started_at": "2026-12-27T03:33:25Z",
+      "finished_at": "2026-12-27T03:33:26Z",
+      "duration_s": 1.255,
       "error": "",
       "screenshots": [
         "t12-live-static-moves.png"
@@ -143,7 +141,7 @@
         }
       ],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:36381/app?token=REDACTED",
+        "工作台：http://127.0.0.1:38059/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -151,9 +149,9 @@
     {
       "name": "collect",
       "status": "passed",
-      "started_at": "2026-12-27T02:45:02Z",
-      "finished_at": "2026-12-27T02:45:03Z",
-      "duration_s": 1.142,
+      "started_at": "2026-12-27T03:33:26Z",
+      "finished_at": "2026-12-27T03:33:27Z",
+      "duration_s": 1.148,
       "error": "",
       "screenshots": [
         "t12-live-static-collect.png",
@@ -171,12 +169,12 @@
           "accepted": true
         },
         {
-          "text": "确认撤销批次 20261227_024503_fecfcb？文件会移动到 meta/collect-undo，不删除。",
+          "text": "确认撤销该批次？副本将移动到 meta/collect-undo，不删除。",
           "accepted": true
         }
       ],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:36153/app?token=REDACTED",
+        "工作台：http://127.0.0.1:46343/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -184,9 +182,9 @@
     {
       "name": "conflicts",
       "status": "passed",
-      "started_at": "2026-12-27T02:45:03Z",
-      "finished_at": "2026-12-27T02:45:06Z",
-      "duration_s": 3.335,
+      "started_at": "2026-12-27T03:33:27Z",
+      "finished_at": "2026-12-27T03:33:31Z",
+      "duration_s": 3.61,
       "error": "",
       "screenshots": [
         "t12-live-static-conflicts.png",
@@ -225,7 +223,7 @@
         }
       ],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:34533/app?token=REDACTED",
+        "工作台：http://127.0.0.1:44879/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -233,9 +231,9 @@
     {
       "name": "triage-mismatch",
       "status": "passed",
-      "started_at": "2026-12-27T02:45:06Z",
-      "finished_at": "2026-12-27T02:45:07Z",
-      "duration_s": 1.232,
+      "started_at": "2026-12-27T03:33:31Z",
+      "finished_at": "2026-12-27T03:33:32Z",
+      "duration_s": 1.499,
       "error": "",
       "screenshots": [
         "t12-live-static-triage-mismatch.png"
@@ -257,7 +255,7 @@
         }
       ],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:35801/app?token=REDACTED",
+        "工作台：http://127.0.0.1:43889/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -265,9 +263,9 @@
     {
       "name": "jobs",
       "status": "passed",
-      "started_at": "2026-12-27T02:45:07Z",
-      "finished_at": "2026-12-27T02:45:12Z",
-      "duration_s": 4.061,
+      "started_at": "2026-12-27T03:33:32Z",
+      "finished_at": "2026-12-27T03:33:36Z",
+      "duration_s": 4.03,
       "error": "",
       "screenshots": [
         "t12-live-static-scan-done.png",
@@ -287,7 +285,7 @@
         }
       ],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:41325/app?token=REDACTED",
+        "工作台：http://127.0.0.1:45719/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""
@@ -295,9 +293,9 @@
     {
       "name": "picker",
       "status": "passed",
-      "started_at": "2026-12-27T02:45:12Z",
-      "finished_at": "2026-12-27T02:45:14Z",
-      "duration_s": 2.9,
+      "started_at": "2026-12-27T03:33:36Z",
+      "finished_at": "2026-12-27T03:33:39Z",
+      "duration_s": 2.825,
       "error": "",
       "screenshots": [
         "t12-live-static-picker.png"
@@ -310,7 +308,7 @@
       "unexpected_dialogs": [],
       "dialogs": [],
       "server_log_tail": [
-        "工作台：http://127.0.0.1:36625/app?token=REDACTED",
+        "工作台：http://127.0.0.1:35525/app?token=REDACTED",
         "按 Ctrl+C 停止。"
       ],
       "trace_path": ""

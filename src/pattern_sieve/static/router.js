@@ -7,7 +7,7 @@ function saveFormState(name) {
   if (!name) return;
   const state = {};
   document.querySelectorAll("#page input[id], #page select[id], #page textarea[id]").forEach((node) => {
-    if (node.type === "file") return;
+    if (node.type === "file" || node.closest("[data-no-form-state]")) return;
     state[node.id] = node.type === "checkbox" ? node.checked : node.value;
   });
   try { sessionStorage.setItem(`t13:form:${name}`, JSON.stringify(state)); } catch (err) { /* ignore */ }
@@ -19,7 +19,7 @@ function restoreFormState(name) {
   if (!state) return;
   for (const [id, value] of Object.entries(state)) {
     const node = document.getElementById(id);
-    if (!node) continue;
+    if (!node || node.closest("[data-no-form-state]")) continue;
     if (node.type === "checkbox") node.checked = !!value;
     else node.value = value;
   }
