@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import threading
 import time
@@ -11,8 +12,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .config import ConfigError, load_config
+from .errors import ServiceError
+from .models import ModelCancelled, ModelError
 from .pipeline import PipelineCancelled, run_pipeline
 from .report import write_report
+from .scanner import file_sha256
+from .service_models import ModelsFetchRequest, fetch_models_service, validate_mirror
+from .service_prompt import PromptReportRequest, run_prompt_report
 from .triage import ConflictError, NotFoundError, TriageError, TriageStore, _atomic_write
 
 TERMINAL_STATUSES = {"done", "failed", "cancelled", "interrupted"}
@@ -35,6 +41,7 @@ class JobManager:
         pipeline: Callable[..., Any] = run_pipeline,
         writer: Callable[..., Any] = write_report,
         config_loader: Callable[..., Any] = load_config,
+        artifact_registry=None,
         max_jobs: int = 50,
     ):
         self.store = store
@@ -43,6 +50,7 @@ class JobManager:
         self.pipeline = pipeline
         self.writer = writer
         self.config_loader = config_loader
+        self.artifacts = artifact_registry
         self.max_jobs = max_jobs
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
@@ -71,6 +79,12 @@ class JobManager:
                 continue
             if not isinstance(job, dict) or not job.get("id"):
                 continue
+            job.setdefault("schema_version", 1)
+            job.setdefault("kind", "scan")
+            job.setdefault("progress_unit", "images")
+            job.setdefault("artifacts", [])
+            job.setdefault("partial", False)
+            job.setdefault("exit_code", 0)
             if job.get("status") in ("queued", "running"):
                 job["status"] = "interrupted"
                 job["error_code"] = "interrupted"
@@ -116,8 +130,45 @@ class JobManager:
         if self._worker is not None and self._worker.is_alive():
             return
         self._closing = False
-        self._worker = threading.Thread(target=self._worker_loop, name="sieve-scan-jobs", daemon=True)
+        self._worker = threading.Thread(target=self._worker_loop, name="sieve-jobs", daemon=True)
         self._worker.start()
+
+    def _base_job(self, job_id: str, kind: str, unit: str) -> dict[str, Any]:
+        return {
+            "schema_version": 2,
+            "id": job_id,
+            "kind": kind,
+            "status": "queued",
+            "created_at": _now(),
+            "started_at": "",
+            "finished_at": "",
+            "done": 0,
+            "total": 0,
+            "current": "",
+            "progress_unit": unit,
+            "error_code": "",
+            "error_message": "",
+            "cancel_requested": False,
+            "exit_code": 0,
+            "artifacts": [],
+            "partial": False,
+        }
+
+    def _enqueue(self, job: dict[str, Any]) -> dict[str, Any]:
+        self._jobs[job["id"]] = job
+        self._write_job(job)
+        self._queue.append(job["id"])
+        self._ensure_worker()
+        self._cond.notify_all()
+        return copy.deepcopy(job)
+
+    def _find_idempotent(self, key: str) -> dict[str, Any] | None:
+        for existing in self._jobs.values():
+            if existing.get("status") in ("queued", "running") and existing.get("idempotency_key") == key:
+                result = copy.deepcopy(existing)
+                result["idempotent"] = True
+                return result
+        return None
 
     def submit_scan(
         self,
@@ -126,15 +177,19 @@ class JobManager:
         out: Path | str | None = None,
         config: Path | str | None = None,
         overwrite_out: bool = False,
+        only_failed: bool = False,
+        quiet: bool = False,
     ) -> dict[str, Any]:
         root_path = self._resolve_allowed(root, label="扫描目录")
         if not root_path.is_dir():
             raise TriageError(f"扫描目录不存在：{root_path}", code="scan_root_missing")
         config_path: Path | None = None
+        config_sha = ""
         if config:
             config_path = self._resolve_allowed(config, label="配置文件")
             if not config_path.is_file():
                 raise TriageError(f"配置文件不存在：{config_path}", code="config_missing")
+            config_sha = file_sha256(config_path)
         with self._lock:
             if out is None:
                 job_id = uuid.uuid4().hex
@@ -142,16 +197,19 @@ class JobManager:
             else:
                 out_path = self._validate_out(self._resolve_allowed(out, label="输出目录"), root_path)
                 job_id = uuid.uuid4().hex
-            for existing in self._jobs.values():
-                if (
-                    existing.get("status") in ("queued", "running")
-                    and existing.get("root") == str(root_path)
-                    and existing.get("out") == str(out_path)
-                    and existing.get("config") == (str(config_path) if config_path else "")
-                ):
-                    result = copy.deepcopy(existing)
-                    result["idempotent"] = True
-                    return result
+            idem_material = {
+                "kind": "scan",
+                "root": str(root_path),
+                "out": str(out_path),
+                "config": str(config_path) if config_path else "",
+                "config_sha": config_sha,
+                "only_failed": bool(only_failed),
+                "quiet": bool(quiet),
+            }
+            idem_key = hashlib.sha256(json.dumps(idem_material, sort_keys=True).encode("utf-8")).hexdigest()
+            existing = self._find_idempotent(idem_key)
+            if existing is not None:
+                return existing
             if out_path.exists():
                 if not out_path.is_dir():
                     raise ConflictError(f"输出路径不是目录：{out_path}", code="out_not_directory")
@@ -165,32 +223,120 @@ class JobManager:
                         code="out_not_empty",
                         details={"out": str(out_path)},
                     )
-            job = {
-                "id": job_id,
-                "status": "queued",
-                "created_at": _now(),
-                "started_at": "",
-                "finished_at": "",
-                "root": str(root_path),
-                "out": str(out_path),
-                "config": str(config_path) if config_path else "",
-                "done": 0,
-                "total": 0,
-                "current": "",
-                "out_dir": str(out_path),
-                "report_path": "",
-                "error_code": "",
-                "error_message": "",
-                "cancel_requested": False,
-                "counts": {},
-                "exit_code": 0,
+            job = self._base_job(job_id, "scan", "images")
+            job.update(
+                {
+                    "root": str(root_path),
+                    "out": str(out_path),
+                    "config": str(config_path) if config_path else "",
+                    "config_sha": config_sha,
+                    "only_failed": bool(only_failed),
+                    "quiet": bool(quiet),
+                    "out_dir": str(out_path),
+                    "report_path": "",
+                    "counts": {},
+                    "idempotency_key": idem_key,
+                }
+            )
+            return self._enqueue(job)
+
+    def submit_models_fetch(
+        self,
+        *,
+        only: str | None = None,
+        mirror: str | None = None,
+        model_dir: Path | str | None = None,
+        force: bool = False,
+        quiet: bool = False,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        if not confirm:
+            raise ConflictError("模型下载需要确认", code="confirmation_required")
+        mirror_norm = validate_mirror(mirror)
+        model_path: Path | None = None
+        if model_dir:
+            model_path = self._resolve_allowed(model_dir, label="模型目录")
+        with self._lock:
+            idem_material = {
+                "kind": "models-fetch",
+                "only": only or "",
+                "mirror": mirror_norm or "",
+                "model_dir": str(model_path) if model_path else "",
+                "force": bool(force),
+                "quiet": bool(quiet),
             }
-            self._jobs[job_id] = job
-            self._write_job(job)
-            self._queue.append(job_id)
-            self._ensure_worker()
-            self._cond.notify_all()
-            return copy.deepcopy(job)
+            idem_key = hashlib.sha256(json.dumps(idem_material, sort_keys=True).encode("utf-8")).hexdigest()
+            existing = self._find_idempotent(idem_key)
+            if existing is not None:
+                return existing
+            job_id = uuid.uuid4().hex
+            job = self._base_job(job_id, "models-fetch", "bytes")
+            job.update(
+                {
+                    "only": only or "",
+                    "mirror": mirror_norm or "",
+                    "model_dir": str(model_path) if model_path else "",
+                    "force": bool(force),
+                    "quiet": bool(quiet),
+                    "results": {},
+                    "idempotency_key": idem_key,
+                }
+            )
+            return self._enqueue(job)
+
+    def submit_prompt_report(
+        self,
+        reports: list[Path | str],
+        *,
+        labels: Path | str = "annotation/labels.tsv",
+        out: Path | str = "sieve-prompt-out",
+        min_support: int = 5,
+        splits: str | None = None,
+    ) -> dict[str, Any]:
+        if not reports:
+            raise TriageError("至少需要一个 report.json", code="invalid_report")
+        report_paths = [self._resolve_allowed(path, label="报告路径") for path in reports]
+        for path in report_paths:
+            if not path.is_file():
+                raise TriageError(f"找不到报告：{path}", code="missing_report")
+        labels_path = self._resolve_allowed(labels, label="标签路径")
+        if not labels_path.is_file():
+            raise TriageError(f"找不到标签文件：{labels_path}", code="missing_labels")
+        out_path = self._resolve_allowed(out, label="输出目录")
+        if self.store.frozen and not _is_within(out_path, self.store.root) and not any(_is_within(out_path, root) for root in self.allow_roots):
+            raise TriageError("输出目录不在允许范围内", code="path_not_allowed", status=403)
+        with self._lock:
+            report_shas = [file_sha256(path) for path in report_paths]
+            labels_sha = file_sha256(labels_path)
+            idem_material = {
+                "kind": "prompt-report",
+                "reports": [str(path) for path in report_paths],
+                "report_shas": report_shas,
+                "labels": str(labels_path),
+                "labels_sha": labels_sha,
+                "out": str(out_path),
+                "min_support": int(min_support),
+                "splits": splits or "",
+            }
+            idem_key = hashlib.sha256(json.dumps(idem_material, sort_keys=True).encode("utf-8")).hexdigest()
+            existing = self._find_idempotent(idem_key)
+            if existing is not None:
+                return existing
+            job_id = uuid.uuid4().hex
+            job = self._base_job(job_id, "prompt-report", "tasks")
+            job.update(
+                {
+                    "reports": [str(path) for path in report_paths],
+                    "labels": str(labels_path),
+                    "out": str(out_path),
+                    "min_support": int(min_support),
+                    "splits": splits or "",
+                    "files": {},
+                    "summary": {},
+                    "idempotency_key": idem_key,
+                }
+            )
+            return self._enqueue(job)
 
     def get(self, job_id: str) -> dict[str, Any]:
         with self._lock:
@@ -218,6 +364,7 @@ class JobManager:
                 job["finished_at"] = _now()
                 job["error_code"] = "cancelled"
                 job["error_message"] = "已取消"
+                job["exit_code"] = 130
                 self._write_job(job)
             else:
                 event = self._events.get(job_id)
@@ -245,31 +392,71 @@ class JobManager:
                 job["started_at"] = _now()
                 job["cancel_requested"] = False
                 self._write_job(job)
-            self._execute(job_id, event)
+            kind = job.get("kind", "scan")
+            try:
+                if kind == "models-fetch":
+                    self._execute_models_fetch(job_id, event)
+                elif kind == "prompt-report":
+                    self._execute_prompt_report(job_id, event)
+                else:
+                    self._execute_scan(job_id, event)
+            except Exception as exc:  # noqa: BLE001
+                self._finish_failed(job_id, exc)
+            finally:
+                with self._lock:
+                    self._events.pop(job_id, None)
+                    self._prune_jobs()
+                    self._cond.notify_all()
 
-    def _execute(self, job_id: str, event: threading.Event) -> None:
+    def _publish(self, job: dict[str, Any], event: threading.Event, last_write: list[float], force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - last_write[0] < 0.25:
+            return
+        last_write[0] = now
+        with self._lock:
+            job["cancel_requested"] = event.is_set()
+            self._write_job(job)
+
+    def _mark_cancelled(self, job_id: str, event: threading.Event, last_write: list[float]) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            job["status"] = "cancelled"
+            job["finished_at"] = _now()
+            job["current"] = ""
+            job["error_code"] = "cancelled"
+            job["error_message"] = "已取消"
+            job["exit_code"] = 130
+            self._publish(job, event, last_write, force=True)
+
+    def _finish_failed(self, job_id: str, exc: Exception) -> None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return
+            job["status"] = "failed"
+            job["finished_at"] = _now()
+            job["current"] = ""
+            job["error_code"] = getattr(exc, "code", "scan_failed")
+            job["error_message"] = str(exc)
+            status_code = getattr(exc, "exit_code", None) or getattr(exc, "status", 2)
+            job["exit_code"] = status_code if isinstance(status_code, int) and 0 < status_code < 125 else 2
+            self._write_job(job)
+
+    def _execute_scan(self, job_id: str, event: threading.Event) -> None:
         with self._lock:
             job = self._jobs[job_id]
             root = Path(job["root"])
             out = Path(job["out"])
             config_path = Path(job["config"]) if job.get("config") else None
+            only_failed = bool(job.get("only_failed"))
         last_write = [0.0]
-
-        def publish(force: bool = False) -> None:
-            now = time.monotonic()
-            if not force and now - last_write[0] < 0.25:
-                return
-            last_write[0] = now
-            with self._lock:
-                job["cancel_requested"] = event.is_set()
-                self._write_job(job)
 
         def progress(done: int, total: int, label: str) -> None:
             with self._lock:
                 job["done"] = done
                 job["total"] = total
                 job["current"] = label
-            publish()
+            self._publish(job, event, last_write)
 
         try:
             try:
@@ -281,10 +468,19 @@ class JobManager:
             records = self.pipeline(root, cfg, progress=progress, should_cancel=event.is_set)
             if event.is_set():
                 raise PipelineCancelled("扫描已取消")
-            paths = self.writer(out, records, root, cfg)
+            report_records = [record for record in records if record.verdict != "keep"] if only_failed else records
+            paths = self.writer(out, report_records, root, cfg)
             counts = {"keep": 0, "review": 0, "reject": 0}
             for record in records:
                 counts[record.verdict] = counts.get(record.verdict, 0) + 1
+            artifacts = []
+            if self.artifacts is not None:
+                artifacts = self.artifacts.register_files(
+                    [paths["json"], paths["tsv"], paths["html"]],
+                    kind="scan-report",
+                    job_id=job_id,
+                    command="scan",
+                )
             with self._lock:
                 job["status"] = "done"
                 job["finished_at"] = _now()
@@ -294,32 +490,106 @@ class JobManager:
                 job["current"] = ""
                 job["report_path"] = str(paths["json"])
                 job["counts"] = counts
+                job["artifacts"] = artifacts
                 job["cancel_requested"] = False
-                publish(force=True)
+                self._publish(job, event, last_write, force=True)
+        except (PipelineCancelled, ModelCancelled):
+            self._mark_cancelled(job_id, event, last_write)
+
+    def _execute_models_fetch(self, job_id: str, event: threading.Event) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            params = {
+                "only": job.get("only") or None,
+                "mirror": job.get("mirror") or None,
+                "model_dir": Path(job["model_dir"]) if job.get("model_dir") else None,
+                "force": bool(job.get("force")),
+                "quiet": True,
+            }
+        last_write = [0.0]
+
+        def progress(done: int, total: int, label: str) -> None:
+            with self._lock:
+                job["done"] = done
+                job["total"] = total
+                job["current"] = label
+            self._publish(job, event, last_write)
+
+        try:
+            if event.is_set():
+                raise ModelCancelled("模型下载已取消")
+            request = ModelsFetchRequest(**params)
+            result = fetch_models_service(
+                request,
+                progress=progress,
+                should_cancel=event.is_set,
+                allow_roots=self.allow_roots,
+                confirm=True,
+                require_confirm=False,
+            )
+            if event.is_set():
+                raise ModelCancelled("模型下载已取消")
+            with self._lock:
+                job["status"] = "done"
+                job["finished_at"] = _now()
+                job["exit_code"] = 0
+                job["results"] = result["results"]
+                job["done"] = job.get("total") or job.get("done") or 0
+                job["current"] = ""
+                self._publish(job, event, last_write, force=True)
+        except (ModelCancelled, PipelineCancelled):
+            self._mark_cancelled(job_id, event, last_write)
+
+    def _execute_prompt_report(self, job_id: str, event: threading.Event) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            reports = [Path(item) for item in job.get("reports", [])]
+            labels = Path(job.get("labels", ""))
+            out = Path(job.get("out", ""))
+            min_support = int(job.get("min_support", 5))
+            splits = job.get("splits") or None
+        last_write = [0.0]
+        try:
+            if event.is_set():
+                raise PipelineCancelled("分析已取消")
+            with self._lock:
+                job["total"] = max(1, len(reports))
+                job["done"] = 0
+                job["current"] = "分析中"
+            self._publish(job, event, last_write, force=True)
+            request = PromptReportRequest(
+                reports=reports,
+                labels=labels,
+                out=out,
+                min_support=min_support,
+                splits=splits,
+            )
+            result = run_prompt_report(
+                request,
+                allow_roots=self.allow_roots,
+                artifacts=self.artifacts,
+                register_artifacts=True,
+                job_id=job_id,
+            )
+            if event.is_set():
+                raise PipelineCancelled("分析已取消")
+            with self._lock:
+                job["status"] = "done"
+                job["finished_at"] = _now()
+                job["exit_code"] = result.get("exit_code", 0)
+                job["done"] = job["total"]
+                job["total"] = job["total"]
+                job["current"] = ""
+                job["files"] = result.get("files", {})
+                job["summary"] = result.get("summary", {})
+                job["artifacts"] = result.get("artifacts", [])
+                job["report"] = {
+                    "baseline": result.get("baseline", {}),
+                    "summary": result.get("summary", {}),
+                }
+                self._publish(job, event, last_write, force=True)
         except PipelineCancelled:
-            with self._lock:
-                job["status"] = "cancelled"
-                job["finished_at"] = _now()
-                job["current"] = ""
-                job["error_code"] = "cancelled"
-                job["error_message"] = "已取消"
-                job["exit_code"] = 130
-                publish(force=True)
-        except Exception as exc:  # noqa: BLE001
-            with self._lock:
-                job["status"] = "failed"
-                job["finished_at"] = _now()
-                job["current"] = ""
-                job["error_code"] = getattr(exc, "code", "scan_failed")
-                job["error_message"] = str(exc)
-                status_code = getattr(exc, "status", 2)
-                job["exit_code"] = status_code if 0 < status_code < 125 else 2
-                publish(force=True)
-        finally:
-            with self._lock:
-                self._events.pop(job_id, None)
-                self._prune_jobs()
-                self._cond.notify_all()
+            self._mark_cancelled(job_id, event, last_write)
 
     def shutdown(self, timeout: float = 2.0) -> None:
         with self._lock:
@@ -331,6 +601,7 @@ class JobManager:
                 if job and job.get("status") == "queued":
                     job["status"] = "cancelled"
                     job["finished_at"] = _now()
+                    job["exit_code"] = 130
                     self._write_job(job)
             self._queue.clear()
             self._cond.notify_all()

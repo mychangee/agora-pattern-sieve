@@ -16,6 +16,10 @@ class ModelError(RuntimeError):
     pass
 
 
+class ModelCancelled(ModelError):
+    pass
+
+
 def load_manifest() -> dict[str, Any]:
     try:
         return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
@@ -118,7 +122,10 @@ def _download(
     timeout: float = 120.0,
     progress: Callable[[int, int, str], None] | None = None,
     label: str = "",
+    should_cancel: Callable[[], bool] | None = None,
 ) -> None:
+    if should_cancel and should_cancel():
+        raise ModelCancelled("模型下载已取消")
     request = urllib.request.Request(url, headers={"User-Agent": "pattern-sieve/0.1"})
     tmp = target.with_name(target.name + ".part")
     try:
@@ -129,6 +136,8 @@ def _download(
                 total_size = int(content_length)
             done = 0
             while True:
+                if should_cancel and should_cancel():
+                    raise ModelCancelled("模型下载已取消")
                 chunk = response.read(1 << 20)
                 if not chunk:
                     break
@@ -142,7 +151,7 @@ def _download(
         if actual != expected_sha:
             raise ModelError(f"文件哈希不符：{target.name}，期望 {expected_sha}，实际 {actual}")
         os.replace(tmp, target)
-    except ModelError:
+    except (ModelError, ModelCancelled):
         tmp.unlink(missing_ok=True)
         raise
     except Exception as exc:  # noqa: BLE001 - network and OS errors surface as ModelError
@@ -166,6 +175,7 @@ def fetch_models(
     force: bool = False,
     quiet: bool = False,
     progress: Callable[[int, int, str], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> dict[str, str]:
     manifest = load_manifest()
     selected = _select_models(manifest, only)
@@ -182,7 +192,11 @@ def fetch_models(
     if progress:
         progress(0, total_bytes, "")
     for name, entry in selected.items():
+        if should_cancel and should_cancel():
+            raise ModelCancelled("模型下载已取消")
         for spec in entry.get("files", []):
+            if should_cancel and should_cancel():
+                raise ModelCancelled("模型下载已取消")
             size = int(spec.get("size") or 0)
             if entry.get("kind", "").startswith("ocr") and spec.get("package_path"):
                 path = _bundled_ocr_path(spec)
@@ -242,6 +256,7 @@ def fetch_models(
                             spec.get("size"),
                             progress=_progress if progress else None,
                             label=spec["filename"],
+                            should_cancel=should_cancel,
                         )
                         results[spec["filename"]] = "downloaded"
                         last_error = None

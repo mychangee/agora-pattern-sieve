@@ -33,18 +33,10 @@ def _check_value(dim: str, key: str, default: Any, value: Any) -> Any:
     return value
 
 
-def load_config(path: Path | None = None) -> dict[str, dict[str, Any]]:
+def _merge_config(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     config: dict[str, dict[str, Any]] = {
         name: dict(dim.DEFAULT_CONFIG) for name, dim in discover_dimensions().items()
     }
-    if path is None:
-        return config
-    try:
-        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-    except FileNotFoundError as exc:
-        raise ConfigError(f"找不到配置文件：{path}") from exc
-    except tomllib.TOMLDecodeError as exc:
-        raise ConfigError(f"配置文件不是合法 TOML：{exc}") from exc
     for dim_name, overrides in data.items():
         if dim_name not in config:
             raise ConfigError(f"未知维度：{dim_name}")
@@ -56,6 +48,24 @@ def load_config(path: Path | None = None) -> dict[str, dict[str, Any]]:
             default = config[dim_name][key]
             config[dim_name][key] = _check_value(dim_name, key, default, value)
     return config
+
+
+def load_config_text(text: str) -> dict[str, dict[str, Any]]:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"配置文件不是合法 TOML：{exc}") from exc
+    return _merge_config(data)
+
+
+def load_config(path: Path | None = None) -> dict[str, dict[str, Any]]:
+    if path is None:
+        return _merge_config({})
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise ConfigError(f"找不到配置文件：{path}") from exc
+    return load_config_text(text)
 
 
 def config_hash(config: dict[str, Any]) -> str:

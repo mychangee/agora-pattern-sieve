@@ -15,14 +15,46 @@ from .config import ConfigError, config_hash, load_config
 from .models import ModelError, fetch_models, model_status, verify_models
 from .mover import execute_moves, plan_moves, unique_batch_dir
 from .pipeline import run_pipeline
-from .prompt_analysis import (
-    PromptAnalysisError,
-    build_prompt_report,
-    compare_reports,
-    write_compare_outputs,
-    write_prompt_report_outputs,
+from .errors import ServiceError
+from .prompt_analysis import PromptAnalysisError
+from .service_apply import ApplyRequest, apply_report
+from .service_common import ServiceError as _ServiceError  # noqa: F401
+from .service_models import (
+    ModelsFetchRequest,
+    ModelsRequest,
+    fetch_models_service,
+    list_models_service,
+    verify_models_service,
 )
-from .prompt_variants import generate_variants
+from .service_prompt import (
+    CompareRequest,
+    PromptReportRequest,
+    PromptVariantsRequest,
+    run_compare,
+    run_prompt_report,
+    run_prompt_variants,
+)
+from .service_scan import ScanRequest, run_scan
+from .service_triage import (
+    CollectRequest,
+    ExportLabelsRequest,
+    ExportValidationRequest,
+    MigrateRequest,
+    TriageImportLabelsRequest,
+    TriageImportRequest,
+    TriageMoveRequest,
+    VerifyValidationRequest,
+    collect_service,
+    export_labels,
+    export_validation_service,
+    list_actions,
+    migrate_annotation_service,
+    move_service,
+    triage_import,
+    triage_import_labels,
+    undo_service,
+    verify_validation_service,
+)
 from .report import summary_counts, write_report
 from .triage import (
     TriageError,
@@ -68,52 +100,39 @@ def scan_command(
     print_config: bool = typer.Option(False, "--print-config", help="打印合并后的配置与哈希，不写报告。"),
     quiet: bool = typer.Option(False, "--quiet", help="不打印汇总表。"),
 ) -> None:
-    root = Path(root)
-    if not root.is_dir():
-        typer.echo(f"错误：扫描目录不存在或不是目录：{root}", err=True)
-        raise typer.Exit(2)
-    try:
-        cfg = load_config(Path(config) if config else None)
-    except ConfigError as exc:
-        typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(2)
-
-    if print_config:
-        typer.echo(
-            json.dumps(
-                {"config_hash": config_hash(cfg), "config": cfg},
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-        return
-
-    root_resolved = root.resolve()
-    out_resolved = Path(out).resolve()
-    if out_resolved == root_resolved or root_resolved in out_resolved.parents:
-        typer.echo(f"错误：输出目录不能位于被扫描目录内部：{out}", err=True)
-        raise typer.Exit(2)
-
+    request = ScanRequest(
+        root=Path(root),
+        out=Path(out),
+        config=Path(config) if config else None,
+        only_failed=only_failed,
+        print_config=print_config,
+        quiet=quiet,
+    )
     console = Console()
-    def _run_scan():
+
+    def _progress_callback():
         if quiet:
-            return run_pipeline(root, cfg)
+            return None
         if console.is_terminal:
-            with Progress(
+            progress_ctx = Progress(
                 TextColumn("{task.description}"),
                 BarColumn(),
                 MofNCompleteColumn(),
                 TimeElapsedColumn(),
                 console=console,
                 transient=True,
-            ) as progress:
-                task = progress.add_task("扫描", total=None)
+            )
+            progress_ctx.start()
+            task = progress_ctx.add_task("扫描", total=None)
 
-                def callback(done: int, total: int, label: str) -> None:
-                    description = "扫描 " + (label[:48] if label else "")
-                    progress.update(task, completed=done, total=total or None, description=description)
+            def callback(done: int, total: int, label: str) -> None:
+                description = "扫描 " + (label[:48] if label else "")
+                progress_ctx.update(task, completed=done, total=total or None, description=description)
 
-                return run_pipeline(root, cfg, progress=callback)
+            def close() -> None:
+                progress_ctx.stop()
+
+            return callback, close
         last = [-1]
 
         def plain_callback(done: int, total: int, label: str) -> None:
@@ -122,50 +141,53 @@ def scan_command(
                 last[0] = percent
                 typer.echo(f"扫描进度 {done}/{total} ({percent}%) {label}".rstrip())
 
-        return run_pipeline(root, cfg, progress=plain_callback)
+        return plain_callback, lambda: None
 
+    progress_callback, close_progress = _progress_callback()
     try:
-        records = _run_scan()
+        result = run_scan(request, progress=progress_callback)
+    except ServiceError as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(exc.exit_code)
     except ModelError as exc:
         typer.echo(f"错误：{exc}", err=True)
         raise typer.Exit(2)
-    all_verdicts, dim_counts = summary_counts(records)
-    report_records = [r for r in records if r.verdict != "keep"] if only_failed else records
-    paths = write_report(Path(out), report_records, root, cfg)
-
-    if not quiet:
-        console.print(
-            f"扫描 {len(records)} 张：reject {all_verdicts.get('reject', 0)}，"
-            f"review {all_verdicts.get('review', 0)}，keep {all_verdicts.get('keep', 0)}"
+    finally:
+        close_progress()
+    if result.get("print_config"):
+        typer.echo(
+            json.dumps(
+                {"config_hash": result["config_hash"], "config": result["config"]},
+                ensure_ascii=False,
+                indent=2,
+            )
         )
-        if dim_counts:
+        return
+    paths = result["reports"]
+    if not quiet:
+        verdicts = result["verdicts"]
+        console.print(
+            f"扫描 {result['total']} 张：reject {verdicts['reject']}，"
+            f"review {verdicts['review']}，keep {verdicts['keep']}"
+        )
+        if result["dimensions"]:
             table = Table(title="各维度命中数")
             table.add_column("维度")
             table.add_column("code")
             table.add_column("级别")
             table.add_column("数量", justify="right")
-            for (dimension, code, level), count in sorted(dim_counts.items()):
-                table.add_row(dimension, code, level, str(count))
+            for row in result["dimensions"]:
+                table.add_row(row["dimension"], row["code"], row["level"], str(row["count"]))
             console.print(table)
-        suspicious = sorted(
-            records,
-            key=lambda r: (-sum(len(res.flags) for res in r.results), r.rel_path.as_posix()),
-        )[:10]
-        if suspicious:
+        if result["suspicious"]:
             top = Table(title="Top 可疑文件")
             top.add_column("文件")
             top.add_column("verdict")
             top.add_column("flags", justify="right")
-            for record in suspicious:
-                top.add_row(
-                    record.rel_path.as_posix(),
-                    record.verdict,
-                    str(sum(len(res.flags) for res in record.results)),
-                )
+            for row in result["suspicious"]:
+                top.add_row(row["rel_path"], row["verdict"], str(row["flag_count"]))
             console.print(top)
-        console.print(
-            f"报告：{paths['json']}  {paths['tsv']}  {paths['html']}"
-        )
+        console.print(f"报告：{paths['json']}  {paths['tsv']}  {paths['html']}")
     else:
         typer.echo(str(paths["json"]))
 
@@ -177,45 +199,28 @@ def apply_command(
     verdict: str = typer.Option("both", "--verdict", help="both | reject | review"),
     yes: bool = typer.Option(False, "--yes", help="真正执行搬运；默认 dry-run。"),
 ) -> None:
-    report_path = Path(report)
+    request = ApplyRequest(report=Path(report), dest=Path(dest), verdict=verdict, yes=yes)
     try:
-        payload = json.loads(report_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        typer.echo(f"错误：无法读取报告 {report}: {exc}", err=True)
-        raise typer.Exit(2)
-    if not isinstance(payload, dict) or "images" not in payload:
-        typer.echo(f"错误：报告格式不正确：{report}", err=True)
-        raise typer.Exit(2)
-    if verdict not in ("both", "reject", "review"):
-        typer.echo(f"错误：未知 --verdict 值：{verdict}", err=True)
-        raise typer.Exit(2)
-    dest = Path(dest)
-    if dest.exists() and not dest.is_dir():
-        typer.echo(f"错误：--dest 不是目录：{dest}", err=True)
-        raise typer.Exit(2)
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    batch_dir = unique_batch_dir(dest, timestamp)
-    moves, skipped = plan_moves(payload, dest, verdict, timestamp)
-    for item in skipped:
+        result = apply_report(request)
+    except ServiceError as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(exc.exit_code)
+    for item in result.get("skipped", []):
         if item["reason"] == "drift":
-            typer.echo(
-                f"跳过（文件哈希与报告不一致）：{item['source']}", err=True
-            )
+            typer.echo(f"跳过（文件哈希与报告不一致）：{item['source']}", err=True)
         else:
             typer.echo(f"跳过（文件不存在）：{item['source']}", err=True)
-
-    if not yes:
-        for move in moves:
+    if result.get("dry_run"):
+        for move in result.get("moves", []):
             typer.echo(f"[dry-run] {move['source']} -> {move['target']}")
-        typer.echo(f"dry-run：计划搬运 {len(moves)} 张，跳过 {len(skipped)} 张；加 --yes 才执行。")
+        typer.echo(
+            f"dry-run：计划搬运 {len(result.get('moves', []))} 张，跳过 {len(result.get('skipped', []))} 张；加 --yes 才执行。"
+        )
         return
-
-    mapping = execute_moves(moves, batch_dir)
-    if mapping is None:
-        typer.echo(f"没有需要搬运的文件（跳过 {len(skipped)} 张）。")
+    if not result.get("mapping"):
+        typer.echo(f"没有需要搬运的文件（跳过 {result.get('skipped', 0)} 张）。")
         return
-    typer.echo(f"已搬运 {len(moves)} 张到 {batch_dir}，mapping：{mapping}")
+    typer.echo(f"已搬运 {result.get('moved', 0)} 张到 {result.get('batch_dir')}，mapping：{result['mapping']}")
 
 
 @models_app.command("list")
@@ -224,17 +229,17 @@ def models_list_command(
     model_dir: Optional[Path] = typer.Option(None, "--model-dir", help="本地模型目录"),
 ) -> None:
     try:
-        rows = model_status(only=only, model_dir=str(model_dir) if model_dir else None)
-    except ModelError as exc:
+        result = list_models_service(ModelsRequest(only=only, model_dir=Path(model_dir) if model_dir else None))
+    except ServiceError as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(exc.exit_code)
     table = Table(title="模型状态")
     table.add_column("模型")
     table.add_column("角色")
     table.add_column("状态")
     table.add_column("大小")
     table.add_column("路径")
-    for row in rows:
+    for row in result["models"]:
         size = row.get("size") or 0
         table.add_row(
             str(row["model"]),
@@ -255,63 +260,57 @@ def models_fetch_command(
     quiet: bool = typer.Option(False, "--quiet", help="不打印下载进度"),
 ) -> None:
     console = Console()
-    def _run_fetch():
-        if quiet:
-            return fetch_models(
-                only=only,
-                mirror=mirror,
-                model_dir=str(model_dir) if model_dir else None,
-                force=force,
-                quiet=quiet,
-            )
+    progress_callback = None
+    close_progress = lambda: None
+    if not quiet:
         if console.is_terminal:
-            with Progress(
+            progress_ctx = Progress(
                 TextColumn("{task.description}"),
                 BarColumn(),
                 MofNCompleteColumn(),
                 TimeElapsedColumn(),
                 console=console,
                 transient=True,
-            ) as progress:
-                task = progress.add_task("获取模型", total=None)
+            )
+            progress_ctx.start()
+            task = progress_ctx.add_task("获取模型", total=None)
 
-                def callback(done: int, total: int, label: str) -> None:
-                    description = "模型 " + (label[:48] if label else "")
-                    progress.update(task, completed=done, total=total or None, description=description)
+            def callback(done: int, total: int, label: str) -> None:
+                description = "模型 " + (label[:48] if label else "")
+                progress_ctx.update(task, completed=done, total=total or None, description=description)
 
-                return fetch_models(
-                    only=only,
-                    mirror=mirror,
-                    model_dir=str(model_dir) if model_dir else None,
-                    force=force,
-                    quiet=quiet,
-                    progress=callback,
-                )
-        last = [-1]
+            progress_callback = callback
+            close_progress = lambda: progress_ctx.stop()
+        else:
+            last = [-1]
 
-        def plain_callback(done: int, total: int, label: str) -> None:
-            percent = int(done * 100 / total) if total else 100
-            if percent == 100 or percent >= last[0] + 10:
-                last[0] = percent
-                typer.echo(
-                    f"模型进度 {done / 1_000_000:.1f}MB/{total / 1_000_000:.1f}MB ({percent}%) {label}".rstrip()
-                )
+            def plain_callback(done: int, total: int, label: str) -> None:
+                percent = int(done * 100 / total) if total else 100
+                if percent == 100 or percent >= last[0] + 10:
+                    last[0] = percent
+                    typer.echo(
+                        f"模型进度 {done / 1_000_000:.1f}MB/{total / 1_000_000:.1f}MB ({percent}%) {label}".rstrip()
+                    )
 
-        return fetch_models(
-            only=only,
-            mirror=mirror,
-            model_dir=str(model_dir) if model_dir else None,
-            force=force,
-            quiet=quiet,
-            progress=plain_callback,
-        )
-
+            progress_callback = plain_callback
+    request = ModelsFetchRequest(
+        only=only,
+        mirror=mirror,
+        model_dir=Path(model_dir) if model_dir else None,
+        force=force,
+        quiet=quiet,
+    )
     try:
-        results = _run_fetch()
+        result = fetch_models_service(request, progress=progress_callback)
+    except ServiceError as exc:
+        typer.echo(f"错误：{exc}", err=True)
+        raise typer.Exit(exc.exit_code)
     except ModelError as exc:
         typer.echo(f"错误：{exc}", err=True)
         raise typer.Exit(2)
-    for filename, status in results.items():
+    finally:
+        close_progress()
+    for filename, status in result["results"].items():
         typer.echo(f"{filename}\t{status}")
 
 
@@ -321,14 +320,14 @@ def models_verify_command(
     model_dir: Optional[Path] = typer.Option(None, "--model-dir", help="本地模型目录"),
 ) -> None:
     try:
-        errors = verify_models(only=only, model_dir=str(model_dir) if model_dir else None)
-    except ModelError as exc:
+        result = verify_models_service(ModelsRequest(only=only, model_dir=Path(model_dir) if model_dir else None))
+    except ServiceError as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(2)
-    if errors:
-        for error in errors:
+        raise typer.Exit(exc.exit_code)
+    if result["errors"]:
+        for error in result["errors"]:
             typer.echo(f"校验失败：{error}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(result["exit_code"] or 1)
     typer.echo("所有模型校验通过。")
 
 
@@ -395,14 +394,22 @@ def prompt_report_command(
     min_support: int = typer.Option(5, "--min-support", min=1, help="support 阈值。"),
     splits: Optional[str] = typer.Option(None, "--splits", help="逗号分隔的 split 过滤。"),
 ) -> None:
+    request = PromptReportRequest(
+        reports=[Path(path) for path in reports],
+        labels=Path(labels),
+        out=Path(out),
+        min_support=min_support,
+        splits=splits,
+    )
     try:
-        result = build_prompt_report(reports, labels, min_support=min_support, splits=splits)
-        paths = write_prompt_report_outputs(result, out)
-    except (PromptAnalysisError, TriageError) as exc:
+        result = run_prompt_report(request)
+    except (ServiceError, PromptAnalysisError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(exc.status if 0 < getattr(exc, "status", 2) < 125 else 2)
+        code = getattr(exc, "exit_code", 2)
+        raise typer.Exit(code if 0 < code < 125 else 2)
     summary = result["summary"]
     baseline = result["baseline"]
+    paths = result["files"]
     typer.echo(
         f"标签 {summary['labels_total']}，joined {summary['joined']}，二分类 good {baseline['good']} / bad {baseline['bad']}，"
         f"no_prompt {summary['no_prompt']}，sha_mismatch {summary['sha_mismatch']}，ambig {summary['ambiguous']}"
@@ -419,18 +426,20 @@ def prompt_variants_command(
     max_base: int = typer.Option(3, "--max-base", min=1, help="默认从报告中取前几个 good prompt。"),
     overwrite: bool = typer.Option(False, "--overwrite", help="允许覆盖已生成文件。"),
 ) -> None:
+    request = PromptVariantsRequest(
+        prompt_report=Path(prompt_report),
+        out=Path(out),
+        base_prompt=base_prompt,
+        base_file=Path(base_file) if base_file else None,
+        max_base=max_base,
+        overwrite=overwrite,
+    )
     try:
-        result = generate_variants(
-            prompt_report,
-            out,
-            base_prompt=base_prompt,
-            base_file=base_file,
-            max_base=max_base,
-            overwrite=overwrite,
-        )
-    except (PromptAnalysisError, TriageError) as exc:
+        result = run_prompt_variants(request)
+    except (ServiceError, PromptAnalysisError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(exc.status if 0 < getattr(exc, "status", 2) < 125 else 2)
+        code = getattr(exc, "exit_code", 2)
+        raise typer.Exit(code if 0 < code < 125 else 2)
     typer.echo(
         f"变体生成：{result['written']} 写入，{result['skipped']} 跳过，base {result['bases']}；"
         f"manifest：{result['manifest']}"
@@ -445,14 +454,23 @@ def compare_command(
     after_labels: Optional[Path] = typer.Option(None, "--after-labels", help="after 标签 TSV。"),
     out: Path = typer.Option(Path("sieve-compare-out"), "-o", "--out", help="输出目录。"),
 ) -> None:
+    request = CompareRequest(
+        before=Path(before),
+        after=Path(after),
+        before_labels=Path(before_labels) if before_labels else None,
+        after_labels=Path(after_labels) if after_labels else None,
+        out=Path(out),
+    )
     try:
-        result = compare_reports(before, after, before_labels=before_labels, after_labels=after_labels)
-        paths = write_compare_outputs(result, out)
-    except (PromptAnalysisError, TriageError) as exc:
+        result = run_compare(request)
+    except (ServiceError, PromptAnalysisError, TriageError) as exc:
         typer.echo(f"错误：{exc}", err=True)
-        raise typer.Exit(exc.status if 0 < getattr(exc, "status", 2) < 125 else 2)
+        code = getattr(exc, "exit_code", 2)
+        raise typer.Exit(code if 0 < code < 125 else 2)
+    reports = result["result"]["reports"]
+    paths = result["files"]
     typer.echo(
-        f"对比：before {result['reports']['before']['total']} 张，after {result['reports']['after']['total']} 张；"
+        f"对比：before {reports['before']['total']} 张，after {reports['after']['total']} 张；"
         f"报告：{paths['json']}  {paths['tsv']}  {paths['md']}"
     )
 
@@ -478,6 +496,7 @@ def triage_serve_command(
         raise typer.Exit(2)
     url = f"http://127.0.0.1:{server.port}/?token={server.token}"
     typer.echo(f"审阅工作台：{url}")
+    typer.echo(f"新工作台：http://127.0.0.1:{server.port}/app?token={server.token}")
     typer.echo("按 Ctrl+C 停止。")
     try:
         server.serve_forever()
