@@ -1010,37 +1010,47 @@ sieve compare annotation/reports/report-real-97.json annotation/reports/report-g
 
 - 阶段 T14A（评估与回滚，约 1.5 天）：`eval` + `apply --undo`；依赖 T9/T10/T11/T12 现有标签/报告/搬运。
 - 阶段 T14B（缓存与实验归属，约 1.5 到 2 天）：增量扫描缓存 + variant 归属追踪；依赖 T11 variants manifest 与 T13 服务层（如 T13 尚未完成，可先在 CLI 实现）。
-- 阶段 T14C（复核体验与诊断，约 1 到 2 天）：重复簇工作流 + 大图预览/动态筛选 + `doctor`；大图/动态筛选建议在 T13 静态前端架构后进行。
+- 阶段 T14C（复核体验与诊断，约 1 到 2 天）：重复簇工作流 + 大图预览/动态筛选 + `doctor`；大图/动态筛选在 T15 完成（审阅工作台原生迁入 `/app`）后进行，避免修改将被删除的旧 workbench。
 - 每阶段独立可停点，默认 `pytest` + `-m ml` 通过；不引入远程 SD、云鉴权、多用户、CDN、前端构建链；不删除原图或自动修改配置/标签。
 
 ## T15：审阅工作台完全并入 `/app`（T13 收尾跟进，已登记，待实现，约 0.5 到 1 天）
 
-**定位**：把 `/review` iframe 里的旧 T12 工作台拆成 `/app` 原生静态模块，直接挂到 `/app#/review`，最终删除 `/review` 路由、`static/workbench.html|css|js` 与重复的旧界面代码。保留 T12 API 路由与后端契约，不新增功能，不引入构建链或 CDN，不删除用户文件。
+**定位**：把 `/review` iframe 里的旧 T12 工作台拆成 `/app` 原生静态模块，直接挂到 `/app#/review`，最终删除 `/review` 路由、`static/workbench.html|css|js` 与重复的旧界面代码。保留 T12 API 路由与后端契约，不新增功能，不引入构建链或 CDN，不删除用户文件；T14C 的工作台体验增强在 T15 之后进行，避免修改将被删除的旧页面。
 
-**现状**：`/app` 已是唯一入口；`/app#/review` 通过 iframe 挂载 `/review`，`workbench.html` 仍包含审阅标注、批量、快捷键、冲突、扫描任务、候选采集与旧路径选择器；其中扫描/采集与 `/app#/scan`、`/app#/collect` 重复；`/api/action|undo|conflicts*|collect/*|fs/list` 等旧 API 仍被工作台使用；`ui_coverage.py` 仍有 `ui_page: "legacy"` 命名。
+**现状与边界**：`/app` 已是唯一入口；`/app#/review` 通过 iframe 挂载 `/review`，`workbench.html` 仍包含审阅标注、批量、快捷键、冲突、扫描任务、候选采集与旧路径选择器；其中扫描/采集与 `/app#/scan`、`/app#/collect` 重复；`/api/action|undo|conflicts*|collect/*|fs/list|thumb/*|labels/export` 等旧 API 仍被工作台使用；`ui_coverage.py` 仍有 `ui_page: "legacy"` 命名。旧工作台的扫描/采集 tab 不迁入审阅模块，统一使用 `/app#/scan` 与 `/app#/collect` 的现有页面与 job/API。
 
-**实施步骤**：
+**实施步骤（三轮优化后）**：
 
-1. **先建立新路由基线**
-   - 将 `.omo/tools/t12_live_browser.py` 从 `/review` 迁移到 `/app` 路由，按场景拆分：审阅/批量/冲突/三桶移动 → `/app#/review`，扫描 job → `/app#/scan`，候选采集 → `/app#/collect`，路径选择器 → `/app#/scan` 与 `/app#/collect`。
-   - 先在 `/app#/review` 保留 iframe 跑通 10/10 场景，记录新基线证据到 `.omo/evidence/t12-live-app-*`，不删旧证据。
-2. **原样拆出审阅模块**
-   - 把审阅卡片、筛选/搜索/分页、快捷键、批量标注、冲突页、三桶移动、撤销与状态轮询提取为 `/app` 原生 ES 模块与独立 CSS，直接挂到 `review.js`，去掉 iframe。
-   - 旧工作台的扫描/采集 tab 不再迁入审阅页；统一走 `/app#/scan` 和 `/app#/collect` 的现有页面与 job/API，避免两套 UI。
-   - 保持 `workbench.js` 的 DOM id/选择器与行为兼容，通过 10/10 浏览器场景后再删除旧文件。
-3. **删除旧页面与路由**
-   - 删除 `workbench.html`、`workbench.css`、`workbench.js`、`workbench_document`、`/review` 路由与 `.workbench-frame`；`/` 继续 303 到 `/app`，未知 `/review` 返回 404。
-   - 保留并继续测试 T12 API 契约：`/api/state|items|action|undo|conflicts*|collect/*|fs/list|thumb/*|labels/export`；不改变已保存状态格式与安全边界。
-   - 清理 `ui_coverage.py` 的 `legacy` 页面/控件命名并改为实际 `/app` 页面映射，移除测试里的 `legacy` 特例；`_record_legacy_operation` 可重命名但操作审计内容与脱敏不变。
-   - 更新 README、AGENTS、T12/T13 证据与工具说明；检查仓库无 `/review`、`workbench.*`、`ui_page: "legacy"` 残留引用。
+1. **新路由基线与行为矩阵（先做，不删旧页）**
+   - 将 `.omo/tools/t12_live_browser.py` 从 `/review` 迁到 `/app` 路由，按场景映射：auth → `/app?token=` bootstrap；filters/single/batch/moves/conflicts/triage-mismatch → `/app#/review`；collect → `/app#/collect`；jobs → `/app#/scan`；picker → `/app#/scan` 与 `/app#/collect`。
+   - 先在 `/app#/review` 仍用 iframe 跑通 10/10 场景，确认 `/app` 侧栏、hash 路由、滚动与 `#review-workbench-frame` 选择器都稳定；新截图/结果写 `.omo/evidence/t12-live-app-*`，保留旧 `/review` 证据。
+   - 建立 T12 控件/快捷键/错误码与 `/app` 页面的对照清单，确认新扫描页覆盖旧扫描 tab 的启动/取消/任务恢复/用此报告，新采集页覆盖预览/确认复制/撤销批次，picker 覆盖目录/文件/新建子目录/越界错误。
+
+2. **原样拆出审阅模块并接入 `/app#/review`（旧 `/review` 暂留回退）**
+   - 把审阅卡片、筛选/搜索/分页、快捷键、批量标注、冲突页、三桶移动、撤销与状态轮询提取为 `/app` 原生 ES 模块与独立 CSS，直接挂到 `review.js`，去掉 iframe；保留原有 DOM id/class 作为兼容契约，直到浏览器场景通过。
+   - **CSP 与样式隔离**：旧 workbench 的 inline `style=` 属性不能带入 `/app`（`style-src 'self'`），全部改为静态 CSS class/变量；模块 CSS 作用域限制在审阅根节点，避免污染侧栏和表单；验证脚本设置 `element.style.*` 在 CSP 下可用或在 Playwright 中改为 class 切换。
+   - **生命周期与事件**：模块 `render` 返回 cleanup，路由切换时清理定时器、轮询、事件监听与进行中的请求；快捷键只在审阅路由生效，输入框、textarea、select、按钮、dialog 或 contenteditable 聚焦时不触发；保留 `G/B/U/Z`、方向键、冲突弹窗、409 重载与 `REVISION` 行为。
+   - **共享前端边界**：优先复用 `/app` 的 `api.js`、错误与 401/409/field_errors 处理、`jobs.js` 轮询和 CSRF meta；保留旧 workbench 使用的 localStorage job 恢复键或做兼容读取，避免刷新丢失任务；不复制第二套 fetch/错误解析。
+   - 旧工作台扫描/采集 tab 不进入模块；需要跳转时用 `/app` 路由 (`#/scan`、`#/collect`)，保留"用此报告预览采集"等跨页动作通过 URL/hash 或本地状态衔接。
+
+3. **切换、删除旧路由与清理命名**
+   - `/app#/review` 原生模块通过 10/10 T12 场景与 T13 smoke 后，再删除 `/review` 路由、`workbench_document`、`WORKBENCH_CSP`、`static/workbench.html|css|js`、iframe 与 `.workbench-frame`；`/` 继续 303 到 `/app`，未知 `/review` 与旧静态文件返回 404。
+   - 保留并继续测试 T12 API 契约：`/api/state|items|action|undo|conflicts*|collect/*|fs/list|thumb/*|labels/export`；不改变状态格式、操作审计与安全边界；在 `test_t12_api_contract.py` 覆盖新模块实际调用的全部端点。
+   - 清理 `ui_coverage.py` 的 `ui_page: "legacy"`、`legacy-label`、`legacy-conflicts` 命名，改为实际 `/app` 页面映射；移除 `test_t13_coverage.py` 的 `legacy` 特例并校验覆盖矩阵仍完整；`_record_legacy_operation` 可重命名但审计参数脱敏/保留上限不变。
+   - 更新 `tests/test_triage_fs.py` 的页面契约到新审阅模块（picker 字段与 `PICKER_FIELDS` 仍在模块内），更新 `test_triage_server.py`/`test_triage_enhancements.py` 中 `/review` 响应断言为 `/app` 壳 + 模块文件；`t13_live_browser.py` 去掉直接访问 `/review`，改为断言 `/app#/review` 无 iframe、卡片与关键交互存在。
+   - 更新 README、AGENTS、T13/T15 状态与证据说明；grep 确认无 `/review`、`workbench.*`、`ui_page: "legacy"`、`.workbench-frame` 残留引用（历史计划文本除外）。
 
 **验收门槛**：
 
-- T12 10 场景与 T13 smoke 全部在 `/app` 路由通过，零 pageerror/console error、零外网；审阅核心交互（快捷键、批量、冲突、撤销、标注）与 T12 契约不回归。
-- `/review` 与旧静态文件已删除且无引用；`/app#/review` 不再使用 iframe；扫描/采集只保留 `/app#/scan` 与 `/app#/collect` 单一入口。
-- 默认 `pytest` + `-m ml`、Node 单测、`test_t12_api_contract.py` 通过；覆盖矩阵不再含 `legacy` 特例；文档与截图证据更新。
+- **行为回归**：T12 10 场景全部在 `/app` 路由通过（审阅、批量、快捷键、冲突 409、三桶移动、undo、扫描 job、采集 preview/commit/undo、picker），零 pageerror/console error、零外网；其中快捷键需验证输入框聚焦不误触、路由切走再回来无重复监听/定时器泄漏。
+- **安全与 CSP**：`/app` 仍为 `script-src 'self'`、`style-src 'self'`，审阅模块无 inline `style=`/inline script；CSRF、401、409 revision、field_errors、allow-root、冻结 annotation 只读与操作审计测试通过。
+- **删除完整**：`/review` 与 `workbench.html/css/js` 返回 404 且无引用；`/app#/review` 无 iframe；扫描/采集只有 `/app#/scan` 与 `/app#/collect` 单一入口；覆盖矩阵无 `legacy` 特例；`test_t12_api_contract.py` 不变。
+- **测试与证据**：默认 `pytest` + `-m ml`、Node 单测、`node --check`、T13 smoke 与 T12 10 场景全部通过；新证据写入 `.omo/evidence/t12-live-app-*` / `.omo/evidence/t13-live-*`。
 
-**回退**：拆分阶段保留 `/review` 与旧 iframe 一版；新 `/app#/review` 回归通过后再删旧文件。若删除后浏览器回归失败，回滚删除提交即可恢复旧路由与静态文件，不影响 T12 API/数据。
+**交付顺序与回退**：
+
+- 第 1 步只改测试/工具，可独立提交；第 2 步新增原生模块并切换 `review.js`，旧 `/review` 路由与静态文件保留，出问题可直接把 `review.js` 改回 iframe 或回滚该提交；第 3 步再删除旧路由与文件，失败回滚删除提交即可恢复，不影响 T12 API/数据。
+- 每步默认测试与浏览器 smoke 全绿后再进入下一步；不长期保留两套审阅实现，不把 `workbench.*` 作为后续 T14C 改动入口。
 
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE.
