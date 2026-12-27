@@ -714,15 +714,16 @@ def triage_conflicts_command(
             typer.echo("错误：--resolve 与解决动作必须一起提供", err=True)
             raise typer.Exit(2)
         try:
-            result = store.resolve_conflict(
-                resolve,
-                resolution,
-                expected_revision=revision,
-                dry_run=not yes,
-            )
-        except TriageError as exc:
+            with OperationLock(Path(root), mode="exclusive" if yes else "shared", blocking=False):
+                result = store.resolve_conflict(
+                    resolve,
+                    resolution,
+                    expected_revision=revision,
+                    dry_run=not yes,
+                )
+        except (ServiceError, TriageError) as exc:
             typer.echo(f"错误：{exc}", err=True)
-            raise typer.Exit(exc.status if 0 < exc.status < 125 else 2)
+            raise typer.Exit(getattr(exc, "exit_code", getattr(exc, "status", 2)))
         typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
         return
     typer.echo(json.dumps(store.conflicts(show_ignored=show_ignored), ensure_ascii=False, indent=2))

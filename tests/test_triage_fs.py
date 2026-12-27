@@ -13,7 +13,7 @@ import pytest
 
 from pattern_sieve.triage import ConflictError, TriageError, TriageStore
 from pattern_sieve.triage_jobs import JobManager
-from pattern_sieve.triage_server import _html_page, create_server
+from pattern_sieve.triage_server import create_server
 
 from . import fixtures as fx
 
@@ -265,11 +265,15 @@ def test_scan_out_not_empty_guard_direct_and_api(tmp_path: Path):
 
 
 def test_page_has_picker_fields_and_dialog():
-    html = _html_page("tok", "nonce123")
+    static = Path(__file__).resolve().parents[1] / "src" / "pattern_sieve" / "static"
+    html = (static / "workbench.html").read_text(encoding="utf-8")
+    script = (static / "workbench.js").read_text(encoding="utf-8")
     for field in ("scan-root", "scan-out", "scan-config", "report-path"):
         assert f'data-picker="{field}"' in html
     assert 'id="picker-dialog"' in html
     assert 'id="picker-list"' in html
     assert 'data-picker-clear="scan-out"' in html
-    assert 'PICKER_FIELDS' in html and 'overwrite_out' in html
-    assert '<script nonce="nonce123">' in html
+    assert "PICKER_FIELDS" in script and "overwrite_out" in script
+    assert '<script src="/static/workbench.js"' in html
+    legacy = (static / "legacy-workbench.html").read_text(encoding="utf-8")
+    assert '__NONCE__' in legacy and '__TOKEN__' in legacy

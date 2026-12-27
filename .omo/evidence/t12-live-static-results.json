@@ -1,0 +1,353 @@
+{
+  "generated_at": "2026-12-27T02:28:42Z",
+  "environment": {
+    "playwright_version": "1.66.1",
+    "chromium_executable": "/home/opencode/.local/share/playwright/chromium-1260/chrome-linux64/chrome",
+    "browsers_path": "/home/opencode/.local/share/playwright",
+    "browsers_size": "719.6 MB",
+    "python": "3.12.3",
+    "reuse_check": "第二次启动成功，无下载；目录大小 719.6 MB"
+  },
+  "scenarios": [
+    {
+      "name": "auth",
+      "status": "passed",
+      "started_at": "2026-12-27T02:28:21Z",
+      "finished_at": "2026-12-27T02:28:22Z",
+      "duration_s": 1.079,
+      "error": "",
+      "screenshots": [
+        "t12-live-static-auth.png"
+      ],
+      "console_errors": [],
+      "page_errors": [],
+      "request_failed": [],
+      "external_requests": [],
+      "http_errors": [],
+      "unexpected_dialogs": [],
+      "dialogs": [],
+      "server_log_tail": [
+        "审阅工作台：http://127.0.0.1:35775/?token=REDACTED",
+        "新工作台：http://127.0.0.1:35775/app?token=REDACTED",
+        "按 Ctrl+C 停止。",
+        "----------------------------------------",
+        "Exception occurred during processing of request from ('127.0.0.1', 52876)",
+        "Traceback (most recent call last):",
+        "  File \"/usr/lib/python3.12/socketserver.py\", line 692, in process_request_thread",
+        "    self.finish_request(request, client_address)",
+        "  File \"/usr/lib/python3.12/socketserver.py\", line 362, in finish_request",
+        "    self.RequestHandlerClass(request, client_address, self)",
+        "  File \"/usr/lib/python3.12/socketserver.py\", line 761, in __init__",
+        "    self.handle()",
+        "  File \"/usr/lib/python3.12/http/server.py\", line 438, in handle",
+        "    self.handle_one_request()",
+        "  File \"/usr/lib/python3.12/http/server.py\", line 404, in handle_one_request",
+        "    self.raw_requestline = self.rfile.readline(65537)",
+        "                           ^^^^^^^^^^^^^^^^^^^^^^^^^^",
+        "  File \"/usr/lib/python3.12/socket.py\", line 707, in readinto",
+        "    return self._sock.recv_into(b)",
+        "           ^^^^^^^^^^^^^^^^^^^^^^^",
+        "ConnectionResetError: [Errno 104] Connection reset by peer",
+        "----------------------------------------"
+      ],
+      "trace_path": ""
+    },
+    {
+      "name": "filters",
+      "status": "passed",
+      "started_at": "2026-12-27T02:28:22Z",
+      "finished_at": "2026-12-27T02:28:23Z",
+      "duration_s": 1.504,
+      "error": "",
+      "screenshots": [
+        "t12-live-static-filters.png"
+      ],
+      "console_errors": [],
+      "page_errors": [],
+      "request_failed": [],
+      "external_requests": [],
+      "http_errors": [],
+      "unexpected_dialogs": [],
+      "dialogs": [],
+      "server_log_tail": [
+        "审阅工作台：http://127.0.0.1:33919/?token=REDACTED",
+        "新工作台：http://127.0.0.1:33919/app?token=REDACTED",
+        "按 Ctrl+C 停止。",
+        "----------------------------------------",
+        "Exception occurred during processing of request from ('127.0.0.1', 51900)"
+      ],
+      "trace_path": ""
+    },
+    {
+      "name": "single",
+      "status": "passed",
+      "started_at": "2026-12-27T02:28:23Z",
+      "finished_at": "2026-12-27T02:28:25Z",
+      "duration_s": 2.178,
+      "error": "",
+      "screenshots": [
+        "t12-live-static-single-label.png"
+      ],
+      "console_errors": [],
+      "page_errors": [],
+      "request_failed": [],
+      "external_requests": [],
+      "http_errors": [],
+      "unexpected_dialogs": [],
+      "dialogs": [],
+      "server_log_tail": [
+        "审阅工作台：http://127.0.0.1:40957/?token=REDACTED",
+        "新工作台：http://127.0.0.1:40957/app?token=REDACTED",
+        "按 Ctrl+C 停止。"
+      ],
+      "trace_path": ""
+    },
+    {
+      "name": "batch",
+      "status": "passed",
+      "started_at": "2026-12-27T02:28:25Z",
+      "finished_at": "2026-12-27T02:28:29Z",
+      "duration_s": 3.537,
+      "error": "",
+      "screenshots": [
+        "t12-live-static-batch.png"
+      ],
+      "console_errors": [],
+      "page_errors": [],
+      "request_failed": [],
+      "external_requests": [],
+      "http_errors": [],
+      "unexpected_dialogs": [],
+      "dialogs": [
+        {
+          "text": "全选当前筛选结果 6 张？",
+          "accepted": true
+        },
+        {
+          "text": "确认将 2 张的备注写为「批量备注」？已有不同备注会被拒绝",
+          "accepted": true
+        },
+        {
+          "text": "所选图片已有不同备注，需要 overwrite_notes=true 才覆盖\nimg-006.png: note_differs",
+          "accepted": true
+        },
+        {
+          "text": "确认将 2 张的备注写为「批量备注」？将覆盖已有不同备注",
+          "accepted": true
+        }
+      ],
+      "server_log_tail": [
+        "审阅工作台：http://127.0.0.1:42813/?token=REDACTED",
+        "新工作台：http://127.0.0.1:42813/app?token=REDACTED",
+        "按 Ctrl+C 停止。"
+      ],
+      "trace_path": ""
+    },
+    {
+      "name": "moves",
+      "status": "passed",
+      "started_at": "2026-12-27T02:28:29Z",
+      "finished_at": "2026-12-27T02:28:30Z",
+      "duration_s": 1.241,
+      "error": "",
+      "screenshots": [
+        "t12-live-static-moves.png"
+      ],
+      "console_errors": [],
+      "page_errors": [],
+      "request_failed": [],
+      "external_requests": [],
+      "http_errors": [],
+      "unexpected_dialogs": [],
+      "dialogs": [
+        {
+          "text": "确认将 1 张移动到 reject？",
+          "accepted": true
+        }
+      ],
+      "server_log_tail": [
+        "审阅工作台：http://127.0.0.1:35371/?token=REDACTED",
+        "新工作台：http://127.0.0.1:35371/app?token=REDACTED",
+        "按 Ctrl+C 停止。"
+      ],
+      "trace_path": ""
+    },
+    {
+      "name": "collect",
+      "status": "passed",
+      "started_at": "2026-12-27T02:28:30Z",
+      "finished_at": "2026-12-27T02:28:31Z",
+      "duration_s": 1.35,
+      "error": "",
+      "screenshots": [
+        "t12-live-static-collect.png",
+        "t12-live-static-collect-undo.png"
+      ],
+      "console_errors": [],
+      "page_errors": [],
+      "request_failed": [],
+      "external_requests": [],
+      "http_errors": [],
+      "unexpected_dialogs": [],
+      "dialogs": [
+        {
+          "text": "确认复制候选图片到 annotation/images 并追加空白标签？",
+          "accepted": true
+        },
+        {
+          "text": "确认撤销批次 20261227_022831_f4efa4？文件会移动到 meta/collect-undo，不删除。",
+          "accepted": true
+        }
+      ],
+      "server_log_tail": [
+        "审阅工作台：http://127.0.0.1:43559/?token=REDACTED",
+        "新工作台：http://127.0.0.1:43559/app?token=REDACTED",
+        "按 Ctrl+C 停止。"
+      ],
+      "trace_path": ""
+    },
+    {
+      "name": "conflicts",
+      "status": "passed",
+      "started_at": "2026-12-27T02:28:31Z",
+      "finished_at": "2026-12-27T02:28:35Z",
+      "duration_s": 3.06,
+      "error": "",
+      "screenshots": [
+        "t12-live-static-conflicts.png",
+        "t12-live-static-conflicts-resolved.png"
+      ],
+      "console_errors": [],
+      "page_errors": [],
+      "request_failed": [],
+      "external_requests": [],
+      "http_errors": [],
+      "unexpected_dialogs": [],
+      "dialogs": [
+        {
+          "text": "labels.tsv 已被外部修改，请重新载入后再提交",
+          "accepted": true
+        },
+        {
+          "text": "确认用「ignore」解决冲突？",
+          "accepted": true
+        },
+        {
+          "text": "确认用「remove_label_to_backup」解决冲突？",
+          "accepted": true
+        },
+        {
+          "text": "确认用「add_blank_label」解决冲突？",
+          "accepted": true
+        },
+        {
+          "text": "确认用「accept_new_sha」解决冲突？",
+          "accepted": true
+        },
+        {
+          "text": "确认用「keep_first」解决冲突？",
+          "accepted": true
+        }
+      ],
+      "server_log_tail": [
+        "审阅工作台：http://127.0.0.1:39873/?token=REDACTED",
+        "新工作台：http://127.0.0.1:39873/app?token=REDACTED",
+        "按 Ctrl+C 停止。"
+      ],
+      "trace_path": ""
+    },
+    {
+      "name": "triage-mismatch",
+      "status": "passed",
+      "started_at": "2026-12-27T02:28:35Z",
+      "finished_at": "2026-12-27T02:28:36Z",
+      "duration_s": 1.182,
+      "error": "",
+      "screenshots": [
+        "t12-live-static-triage-mismatch.png"
+      ],
+      "console_errors": [],
+      "page_errors": [],
+      "request_failed": [],
+      "external_requests": [],
+      "http_errors": [],
+      "unexpected_dialogs": [],
+      "dialogs": [
+        {
+          "text": "确认用「trust_dir」解决冲突？",
+          "accepted": true
+        },
+        {
+          "text": "确认用「trust_label」解决冲突？",
+          "accepted": true
+        }
+      ],
+      "server_log_tail": [
+        "审阅工作台：http://127.0.0.1:34879/?token=REDACTED",
+        "新工作台：http://127.0.0.1:34879/app?token=REDACTED",
+        "按 Ctrl+C 停止。"
+      ],
+      "trace_path": ""
+    },
+    {
+      "name": "jobs",
+      "status": "passed",
+      "started_at": "2026-12-27T02:28:36Z",
+      "finished_at": "2026-12-27T02:28:39Z",
+      "duration_s": 3.325,
+      "error": "",
+      "screenshots": [
+        "t12-live-static-scan-done.png",
+        "t12-live-static-scan-running.png",
+        "t12-live-static-scan-cancelled.png"
+      ],
+      "console_errors": [],
+      "page_errors": [],
+      "request_failed": [],
+      "external_requests": [],
+      "http_errors": [],
+      "unexpected_dialogs": [],
+      "dialogs": [
+        {
+          "text": "输出目录已存在且非空：/tmp/opencode/t12-live-fixture/scratch/jobs/occupied；需要 overwrite_out=true 确认\n确认覆盖该目录下的 report 文件？",
+          "accepted": true
+        }
+      ],
+      "server_log_tail": [
+        "审阅工作台：http://127.0.0.1:35331/?token=REDACTED",
+        "新工作台：http://127.0.0.1:35331/app?token=REDACTED",
+        "按 Ctrl+C 停止。"
+      ],
+      "trace_path": ""
+    },
+    {
+      "name": "picker",
+      "status": "passed",
+      "started_at": "2026-12-27T02:28:39Z",
+      "finished_at": "2026-12-27T02:28:42Z",
+      "duration_s": 3.201,
+      "error": "",
+      "screenshots": [
+        "t12-live-static-picker.png"
+      ],
+      "console_errors": [],
+      "page_errors": [],
+      "request_failed": [],
+      "external_requests": [],
+      "http_errors": [],
+      "unexpected_dialogs": [],
+      "dialogs": [],
+      "server_log_tail": [
+        "审阅工作台：http://127.0.0.1:36319/?token=REDACTED",
+        "新工作台：http://127.0.0.1:36319/app?token=REDACTED",
+        "按 Ctrl+C 停止。"
+      ],
+      "trace_path": ""
+    }
+  ],
+  "summary": {
+    "total": 10,
+    "passed": 10,
+    "failed": 0
+  }
+}

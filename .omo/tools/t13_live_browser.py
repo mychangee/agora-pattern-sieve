@@ -123,6 +123,10 @@ def main() -> int:
                 path = EVIDENCE / f"t13-live-{route}.png"
                 page.screenshot(path=str(path))
                 shots.append(path.name)
+            # /app#/review iframe workbench
+            page.goto(f"http://127.0.0.1:{port}/app#/review", wait_until="domcontentloaded")
+            frame = page.frame_locator("#review-workbench-frame")
+            expect(frame.locator("#items .card").first).to_be_visible(timeout=10000)
             # static /review legacy workbench (iframe target)
             page.goto(f"http://127.0.0.1:{port}/review", wait_until="domcontentloaded")
             expect(page.locator("#items .card").first).to_be_visible(timeout=10000)

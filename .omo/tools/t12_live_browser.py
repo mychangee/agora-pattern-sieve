@@ -24,6 +24,7 @@ REPO = Path(__file__).resolve().parents[2]
 EVIDENCE = REPO / ".omo" / "evidence"
 FIXTURE_BASE = Path("/tmp/opencode/t12-live-fixture")
 FAILURE_BASE = Path("/tmp/opencode/t12-live-failures")
+OUTPUT_PREFIX = "t12-live-"
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tests"))
 
@@ -377,6 +378,10 @@ class FixtureServer:
                 return
         raise AssertionError(f"server 未在 {timeout}s 内输出 token URL：\n" + "\n".join(self.lines))
 
+    def navigate_url(self, route: str) -> str:
+        path = "/" if route == "root" else f"/{route}"
+        return f"{self.base_url}{path}?token={self.token}"
+
     def stop(self) -> None:
         if self.proc is None:
             return
@@ -427,7 +432,7 @@ class ScenarioState:
         self.expected_http.append(contains)
 
 
-def new_page(browser, server: FixtureServer, state: ScenarioState, *, token_url: bool = True):
+def new_page(browser, server: FixtureServer, state: ScenarioState, *, token_url: bool = True, route: str = "root"):
     from playwright.sync_api import expect
 
     context = browser.new_context(viewport={"width": 1280, "height": 900})
@@ -494,14 +499,14 @@ def new_page(browser, server: FixtureServer, state: ScenarioState, *, token_url:
 
     page.on("response", on_response)
     if token_url:
-        page.goto(server.url, wait_until="domcontentloaded")
+        page.goto(server.navigate_url(route), wait_until="domcontentloaded")
         expect(page.locator("#state-info")).to_contain_text("张", timeout=10000)
     return context, page
 
 
 def shot(page, state: ScenarioState, name: str) -> None:
     EVIDENCE.mkdir(parents=True, exist_ok=True)
-    path = EVIDENCE / f"t12-live-{name}.png"
+    path = EVIDENCE / f"{OUTPUT_PREFIX}{name}.png"
     page.screenshot(path=str(path))
     state.screenshots.append(path.name)
 
@@ -549,7 +554,9 @@ def read_actions(store: TriageStore) -> list[dict]:
 def scenario_auth(ctx, scratch: Path, server: FixtureServer, state: ScenarioState, page) -> None:
     from playwright.sync_api import expect
 
-    assert "token=" not in page.url and page.url.rstrip("/") == server.base_url
+    current = page.url.split("?")[0].rstrip("/")
+    assert "token=" not in page.url
+    assert current in (server.base_url.rstrip("/"), server.base_url.rstrip("/") + "/review", server.base_url.rstrip("/") + "/legacy")
     expect(page.locator("h1")).to_contain_text("审阅工作台")
     expect(page.locator("#items .card").first).to_be_visible()
     cookies = state.context.cookies()
@@ -604,6 +611,7 @@ def scenario_single(ctx, scratch: Path, server: FixtureServer, state: ScenarioSt
     card.locator("input.note").fill("备注 A")
     card.locator("input.note").press("Tab")
     assert_labels(store, "img-001.png", note="备注 A")
+    page.wait_for_function("(rev) => typeof REVISION !== 'undefined' && REVISION === rev", arg=store.load_labels().revision)
     card.locator(".name").click()
     page.keyboard.press("g")
     assert_labels(store, "img-001.png", label="good")
@@ -964,7 +972,7 @@ SCENARIOS = [
 ]
 
 
-def run_scenario(browser, template: Path, spec: dict) -> dict:
+def run_scenario(browser, template: Path, spec: dict, route: str = "root") -> dict:
     name = spec["name"]
     started = now_iso()
     t0 = time.monotonic()
@@ -993,7 +1001,7 @@ def run_scenario(browser, template: Path, spec: dict) -> dict:
     }
     try:
         server.start()
-        context, page = new_page(browser, server, state)
+        context, page = new_page(browser, server, state, route=route)
         from pattern_sieve.triage import TriageStore
 
         ctx = {
@@ -1024,7 +1032,7 @@ def run_scenario(browser, template: Path, spec: dict) -> dict:
             context.tracing.stop()
         result["status"] = "passed"
     except Exception as exc:  # noqa: BLE001
-        failure_dir = FAILURE_BASE / name
+        failure_dir = FAILURE_BASE / f"{OUTPUT_PREFIX}{name}"
         failure_dir.mkdir(parents=True, exist_ok=True)
         trace_path = failure_dir / "trace.zip"
         try:
@@ -1075,7 +1083,7 @@ def run_scenario(browser, template: Path, spec: dict) -> dict:
     return result
 
 
-def write_report(results: list[dict], meta: dict) -> None:
+def write_report(results: list[dict], meta: dict, prefix: str = "t12-live-") -> None:
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     report = {
         "generated_at": now_iso(),
@@ -1087,13 +1095,14 @@ def write_report(results: list[dict], meta: dict) -> None:
             "failed": sum(1 for item in results if item["status"] != "passed"),
         },
     }
-    (EVIDENCE / "t12-live-results.json").write_text(
+    (EVIDENCE / f"{prefix}results.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     lines = [
         "# T12 live workbench browser check",
         "",
         f"生成时间：{report['generated_at']}",
+        f"工作台路由：{meta.get('workbench_route', '')}",
         "",
         "## 环境",
         "",
@@ -1157,7 +1166,7 @@ def write_report(results: list[dict], meta: dict) -> None:
         "- 真实浏览器要求：本机 WSL 内 Playwright + Chromium headless，浏览器缓存共享在 `~/.local/share/playwright`。",
         "",
     ]
-    (EVIDENCE / "t12-live-report.md").write_text("\n".join(lines), encoding="utf-8")
+    (EVIDENCE / f"{prefix}report.md").write_text("\n".join(lines), encoding="utf-8")
 
 
 def browser_meta(browser, playwright_version: str) -> dict:
@@ -1194,6 +1203,7 @@ def main() -> int:
     parser.add_argument("--keep-fixtures", action="store_true")
     parser.add_argument("--update-report", action="store_true", help="update Markdown report from results")
     parser.add_argument("--rebuild-fixtures", action="store_true")
+    parser.add_argument("--route", choices=("root", "legacy", "review"), default="root", help="workbench route to verify")
     args = parser.parse_args()
 
     browsers_path = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")
@@ -1227,8 +1237,11 @@ def main() -> int:
         print("错误：没有匹配的场景", file=sys.stderr)
         return 2
 
+    global OUTPUT_PREFIX
+    OUTPUT_PREFIX = "t12-live-legacy-" if args.route == "legacy" else "t12-live-static-"
     results: list[dict] = []
     meta = {
+        "workbench_route": args.route,
         "playwright_version": playwright_version,
         "chromium_executable": "",
         "browsers_path": browsers_path,
@@ -1253,7 +1266,7 @@ def main() -> int:
             meta["reuse_check"] = "共享目录已复用（单次运行）；第二次启动验证在收尾执行"
             for spec in selected:
                 print(f"== 场景 {spec['name']} ==", flush=True)
-                result = run_scenario(browser, templates[spec["fixture"]], spec)
+                result = run_scenario(browser, templates[spec["fixture"]], spec, route=args.route)
                 results.append(result)
                 print(f"   {result['status']} ({result['duration_s']}s)", flush=True)
                 if result["status"] != "passed":
@@ -1270,9 +1283,9 @@ def main() -> int:
             meta["reuse_check"] = f"第二次启动成功，无下载；目录大小 {before}"
         finally:
             browser.close()
-    write_report(results, meta)
+    write_report(results, meta, OUTPUT_PREFIX)
     failed = sum(1 for item in results if item["status"] != "passed")
-    print(f"完成：{len(results)} 场景，失败 {failed}；报告：{EVIDENCE / 't12-live-report.md'}")
+    print(f"完成：{len(results)} 场景，失败 {failed}；报告：{EVIDENCE / (OUTPUT_PREFIX + 'report.md')}")
     if not args.keep_fixtures:
         shutil.rmtree(FIXTURE_BASE / "scratch", ignore_errors=True)
     return 1 if failed else 0

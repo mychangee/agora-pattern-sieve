@@ -147,7 +147,6 @@ async function doLabel(filename, label, note) {
   const mode = $("mode").value;
   const payload = {filenames: [filename], revision: REVISION};
   if (note !== undefined) payload.note = note;
-  else payload.note = item ? item.note : "";
   if (mode === "label_and_move") {
     payload.action = "label_and_move";
     payload.to = label === "good" ? "keep" : label === "bad" ? "reject" : "review";

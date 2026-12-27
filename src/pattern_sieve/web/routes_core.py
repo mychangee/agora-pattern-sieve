@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import urllib.parse
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from ..service_triage import list_actions
 from .middleware import WebContext, WebResponse, html_escape, route
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+WORKBENCH_CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'self'"
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -35,18 +37,37 @@ def app_shell(ctx: WebContext) -> WebResponse:
     )
 
 
-@route("GET", "/review", name="legacy-workbench")
-def review_workbench(ctx: WebContext) -> WebResponse:
+def workbench_document(token: str) -> str:
     page = STATIC_DIR / "workbench.html"
     if not page.is_file():
         raise ServiceError("审阅工作台页面缺失", code="not_found")
-    text = page.read_text(encoding="utf-8").replace("__CSRF_TOKEN__", html_escape(ctx.server.token))
+    return page.read_text(encoding="utf-8").replace("__CSRF_TOKEN__", html_escape(token))
+
+
+@route("GET", "/review", name="legacy-workbench")
+def review_workbench(ctx: WebContext) -> WebResponse:
+    return WebResponse(
+        body=workbench_document(ctx.server.token).encode("utf-8"),
+        content_type="text/html; charset=utf-8",
+        headers={"Content-Security-Policy": WORKBENCH_CSP},
+    )
+
+
+@route("GET", "/legacy", name="legacy-workbench-fallback")
+def legacy_workbench(ctx: WebContext) -> WebResponse:
+    page = STATIC_DIR / "legacy-workbench.html"
+    if not page.is_file():
+        raise ServiceError("legacy 工作台页面缺失", code="not_found")
+    nonce = secrets.token_urlsafe(16)
+    text = (
+        page.read_text(encoding="utf-8")
+        .replace("__NONCE__", nonce)
+        .replace('"__TOKEN__"', json.dumps(ctx.server.token))
+    )
     return WebResponse(
         body=text.encode("utf-8"),
         content_type="text/html; charset=utf-8",
-        headers={
-            "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'self'"
-        },
+        csp_nonce=nonce,
     )
 
 
